@@ -1,4 +1,4 @@
-﻿param([switch]$Check)
+﻿param([switch]$Check, [switch]$SkipExe, [switch]$SkipApk)
 $ErrorActionPreference = 'Stop'
 $source = Split-Path $PSScriptRoot
 $project = Split-Path $source
@@ -8,36 +8,110 @@ function Find-Tool($name, $fallback) {
     if ($tool) { return $tool.Source }
     if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
 }
-$builder = Join-Path $source 'apps\desktop\scripts\windows\build-pe.ps1'
-$xmake = Find-Tool 'xmake.exe' "$env:USERPROFILE\xmake\xmake.exe"
-if (!$xmake) { $missing += 'Windows xmake: 02 教程第 2 节' }
-$nsis = Find-Tool 'makensis.exe' "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-if (!$nsis) { $missing += 'NSIS: 02 教程第 2 节' }
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-if (!(Test-Path -LiteralPath $vswhere)) { $missing += 'Visual Studio Build Tools: 02 教程第 2 节' }
-else {
-    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
-    if (!$vs) { $missing += 'MSVC 和 Clang: 02 教程第 2 节' }
+
+# Windows 盘符路径 -> WSL 路径。只用于写入 UTF-8 文件，不经过命令行参数，
+# 以免中文目录名在 wsl.exe 的参数编码转换中变成乱码。
+function ConvertTo-WslPath([string]$path) {
+    $full = [IO.Path]::GetFullPath($path)
+    if ($full -match '^([A-Za-z]):\\(.*)$') {
+        $drive = $Matches[1].ToLowerInvariant()
+        $rest = $Matches[2] -replace '\\', '/'
+        return "/mnt/$drive/$rest"
+    }
+    throw "无法把路径转换为 WSL 路径：$path"
 }
-$kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
-$sdk = Get-ChildItem -LiteralPath $kitRoot -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'um\Windows.h') } | Select-Object -First 1
-if (!$sdk) { $missing += 'Windows SDK: 02 教程第 2 节' }
+
+# wsl.exe 会向 stderr 打印代理/网络提示；在 Stop 策略下会被当成致命错误。
+# 这两处探测只关心退出码，因此单独放宽策略并丢弃提示文本。
+function Invoke-WslQuiet([string[]]$wslArgs) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & wsl.exe @wslArgs 2>&1 | Out-Null
+        return $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previous }
+}
+
+$builder = Join-Path $source 'apps\desktop\scripts\windows\build-pe.ps1'
+if (!$SkipExe) {
+    $xmake = Find-Tool 'xmake.exe' "$env:USERPROFILE\xmake\xmake.exe"
+    if (!$xmake) { $missing += 'Windows xmake：02 教程第 3 节' }
+    $nsis = Find-Tool 'makensis.exe' "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+    if (!$nsis) { $missing += 'NSIS：02 教程第 3 节' }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (!(Test-Path -LiteralPath $vswhere)) { $missing += 'Visual Studio Build Tools：02 教程第 3 节' }
+    else {
+        $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+        if (!$vs) { $missing += 'MSVC 和 Clang：02 教程第 3 节' }
+    }
+    $kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+    $sdk = Get-ChildItem -LiteralPath $kitRoot -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'um\Windows.h') } | Select-Object -First 1
+    if (!$sdk) { $missing += 'Windows SDK：02 教程第 3 节' }
+}
+
 $key = if ($env:CROSSDESK_PE_KEYSTORE) { $env:CROSSDESK_PE_KEYSTORE } else { Join-Path $env:USERPROFILE '.crossdesk-pe\crossdesk-pe.jks' }
-if (!(Test-Path -LiteralPath $key -PathType Leaf)) { $missing += '项目外的 APK 签名文件: 03 教程第 4 节' }
+if (!(Test-Path -LiteralPath $key -PathType Leaf)) { $missing += '项目外的 APK 签名文件：02 教程第 5 节' }
 else {
     $key = (Resolve-Path -LiteralPath $key).Path
-    if ($key.StartsWith($project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $missing += 'APK 签名文件必须放到项目外: 03 教程第 4 节' }
+    if ($key.StartsWith($project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $missing += 'APK 签名文件必须放到项目外：02 教程第 5 节' }
 }
-$linuxScript = $null
+
+$configPath = Join-Path $project '服务器配置.json'
+$examplePath = Join-Path $project '服务器配置.example.json'
+$config = $null
+if (!(Test-Path -LiteralPath $configPath)) {
+    $hint = if (Test-Path -LiteralPath $examplePath) { '把 服务器配置.example.json 复制为 服务器配置.json，再按 02 教程第 1 节填写' } else { '按 02 教程第 1 节创建 服务器配置.json' }
+    $missing += "服务器配置.json 不存在：$hint"
+}
+else {
+    try {
+        $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $rel = [string]$config.根证书
+        $cert = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $project $rel }
+        if (!(Test-Path -LiteralPath $cert -PathType Leaf)) { $missing += "根证书不存在：$cert（02 教程第 1 节）" }
+    }
+    catch { $missing += "服务器配置.json 格式有误：$($_.Exception.Message)（02 教程第 1 节）" }
+}
+
+$runner = $null
 if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
-    $linuxScript = & wsl.exe -d Ubuntu -- wslpath -a -u ((Join-Path $source 'apps\android\scripts\build-pe-apk.sh').Replace('\','/'))
-    if ($LASTEXITCODE -eq 0 -and $linuxScript) {
-        & wsl.exe -d Ubuntu -- bash $linuxScript --check
-        if ($LASTEXITCODE) { $missing += 'Ubuntu 构建依赖: 03 教程第 2 至 3 节' }
-    } else { $missing += 'WSL Ubuntu: 03 教程第 1 节' }
-} else { $missing += 'WSL Ubuntu: 03 教程第 1 节' }
-try { & $builder -Check; $config = Get-Content -LiteralPath (Join-Path $project '服务器配置.json') -Raw -Encoding UTF8 | ConvertFrom-Json }
-catch { $missing += "服务器配置或根证书: 02 教程第 1 节（$($_.Exception.Message)）" }
+    if ((Invoke-WslQuiet @('-d', 'Ubuntu', '--', 'true')) -eq 0) {
+        $runDir = Join-Path $env:LOCALAPPDATA 'crossdesk-pe-run'
+        New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+        $marker = Join-Path $runDir ('started-' + [guid]::NewGuid().ToString('N'))
+        $envFile = Join-Path $runDir 'env.sh'
+        $runner = Join-Path $runDir 'run.sh'
+        $envText = @(
+            "APK_SCRIPT='$(ConvertTo-WslPath (Join-Path $source 'apps\android\scripts\build-pe-apk.sh'))'",
+            "APK_DIST='$(if ($config) { ConvertTo-WslPath (Join-Path $project 'dist') } else { '' })'",
+            "APK_KEYSTORE='$(if ($key -and (Test-Path -LiteralPath $key -PathType Leaf)) { ConvertTo-WslPath $key } else { '' })'",
+            "RUN_MARKER='$(ConvertTo-WslPath $marker)'",
+            'export APK_SCRIPT APK_DIST APK_KEYSTORE RUN_MARKER'
+        ) -join "`n"
+        [IO.File]::WriteAllText($envFile, $envText + "`n", (New-Object Text.UTF8Encoding($false)))
+        $runnerText = @(
+            '#!/usr/bin/env bash',
+            "set -e",
+            ". '$(ConvertTo-WslPath $envFile)'",
+            ': > "$RUN_MARKER"',
+            'if [ -n "$APK_KEYSTORE" ]; then export CROSSDESK_PE_KEYSTORE="$APK_KEYSTORE"; fi',
+            'exec bash "$APK_SCRIPT" "$@"'
+        ) -join "`n"
+        [IO.File]::WriteAllText($runner, $runnerText + "`n", (New-Object Text.UTF8Encoding($false)))
+        $runnerLinux = ConvertTo-WslPath $runner
+        $checkExit = Invoke-WslQuiet @('-d', 'Ubuntu', '--', 'bash', $runnerLinux, '--check')
+        if (!(Test-Path -LiteralPath $marker)) {
+            $missing += 'WSL 调用失败：确认 `wsl -d Ubuntu` 能进入 Ubuntu（02 教程第 4.1 节）'
+        }
+        elseif ($checkExit -ne 0) {
+            $missing += 'Ubuntu 构建依赖不齐（cmake/ninja/meson/gawk/JDK/SDK/NDK）：02 教程第 4 节'
+        }
+    }
+    else { $missing += 'WSL Ubuntu 不可用：02 教程第 4.1 节' }
+}
+else { $missing += 'WSL 未安装：02 教程第 4.1 节' }
+
 if ($missing.Count) {
     Write-Host '环境检查未通过，未开始编译。按项目的「教程」目录手动补齐：'
     foreach ($item in $missing) { Write-Host " - $item" }
@@ -45,25 +119,35 @@ if ($missing.Count) {
 }
 Write-Host '环境检查通过。'
 if ($Check) { exit 0 }
+
 $dist = Join-Path $project 'dist'
 $stage = Join-Path $project ('.pe-stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-$linuxStage = & wsl.exe -d Ubuntu -- wslpath -a -u ($stage.Replace('\','/'))
-if ($LASTEXITCODE -or !$linuxStage) { throw 'WSL 构建目录映射失败。' }
-$keyLinux = & wsl.exe -d Ubuntu -- wslpath -a -u ($key.Replace('\','/'))
-if ($LASTEXITCODE -or !$keyLinux) { throw 'WSL 签名文件路径映射失败。' }
-$env:CROSSDESK_PE_KEYSTORE = $keyLinux
-$env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEYSTORE', 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object {$_}) -join ':'
-$global:LASTEXITCODE = 0
-& $builder -OutputDirectory $stage
-if ($LASTEXITCODE) { throw 'EXE 编译失败。' }
-& wsl.exe -d Ubuntu -- bash $linuxScript $linuxStage
-if ($LASTEXITCODE) { throw 'APK 编译失败；dist 中的旧成品未被覆盖。' }
+$stageLinux = ConvertTo-WslPath $stage
+if (!$SkipExe) {
+    $global:LASTEXITCODE = 0
+    & $builder -OutputDirectory $stage
+    if ($LASTEXITCODE) { throw 'EXE 编译失败。' }
+}
+if (!$SkipApk) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $previousPreference }
+    if ($apkExit) { throw 'APK 编译失败；dist 中的旧成品未被覆盖。' }
+}
 $names = @("CrossDesk-$($config.版本)-Setup-x64.exe", "CrossDesk-$($config.版本)-arm64.apk")
-foreach ($name in $names) { if (!(Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf)) { throw "缺少本轮产物 $name" } }
+foreach ($name in $names) {
+    if (Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf) { continue }
+    if (($SkipExe -and $name -like '*.exe') -or ($SkipApk -and $name -like '*.apk')) { continue }
+    throw "缺少本轮产物 $name"
+}
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 foreach ($name in $names) {
-    Move-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $dist $name) -Force
-    Write-Host (Join-Path $dist $name)
+    $from = Join-Path $stage $name
+    if (Test-Path -LiteralPath $from -PathType Leaf) {
+        Move-Item -LiteralPath $from -Destination (Join-Path $dist $name) -Force
+        Write-Host (Join-Path $dist $name)
+    }
 }
-Write-Host 'EXE 与 APK 已全部构建完成。'
+Write-Host '构建完成。'
