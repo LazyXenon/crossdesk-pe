@@ -2,9 +2,25 @@
 
 给**不能访问外网**的服务器准备信令服务端：在一台能联网的机器上打一次包，把 zip 拷进内网，一条命令装上。
 
+仓库里已经带了一个可以直接下载的 [`服务端离线包.zip`](服务端离线包.zip)（约 350 KB）——它包含**服务端源码 + compose + 安装脚本**，不含 Docker 镜像。镜像有几十一百多 MB，不适合放进 Git，需要在有 Docker 的机器上跑一次打包脚本生成 `服务端离线包-完整.zip`。
+
+## 上游版本
+
+仓库里的 `server/` 就是上游 [kunkundi/crossdesk-server](https://github.com/kunkundi/crossdesk-server) 的 **v1.1.48** 发布版：[release v1.1.48](https://github.com/kunkundi/crossdesk-server/releases/tag/v1.1.48)。
+核对方式：`server/compose.yaml`、`README.md`、`.env.example` 与 tag v1.1.48 的内容 SHA-256 逐字节一致（仅 Windows 换行差异）。机器可读信息见 [上游版本.json](上游版本.json)，该文件也打进 zip 里。
+
+所以 `images/` 里构建出的服务端镜像也是 v1.1.48；升级到新版本时，先替换 `server/` 再重新打包。
+
+## 两种包的区别
+
+| 包 | 内容 | 用途 |
+| --- | --- | --- |
+| `服务端离线包.zip`（仓库自带） | `server/` 源码、compose、`.env.example`、安装脚本 | 源码可读、可改；镜像需另备（见下） |
+| `服务端离线包-完整.zip`（脚本生成） | 上面全部 + `images/` 两个镜像 tar | 真正离线：拷进去就能 `docker load` 起服务 |
+
 ## 包里有什么
 
-`打包离线包.sh` 生成 `服务端离线包.zip`，解压后：
+`打包离线包.sh` 生成 `服务端离线包-完整.zip`，解压后：
 
 ```
 server/                 ← 服务端源码 + compose.yaml + .env.example
@@ -30,7 +46,7 @@ bash 打包离线包.sh
 默认使用仓库里的 `源码/server`，也可以指定别的目录，第二个参数可改输出路径：
 
 ```bash
-bash 打包离线包.sh /path/to/crossdesk-server ./服务端离线包.zip
+bash 打包离线包.sh /path/to/crossdesk-server ./服务端离线包-完整.zip
 ```
 
 脚本会：构建服务端镜像 → 拉 coturn → `docker save` 两个镜像 → 连同源码和安装脚本压成 zip。

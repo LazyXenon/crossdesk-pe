@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 在「能联网、装了 Docker」的 Linux 机器上运行，产出可拷进内网的 服务端离线包.zip
+# 在「能联网、装了 Docker」的 Linux 机器上运行，产出可拷进内网的 服务端离线包-完整.zip
 # 用法：bash 打包离线包.sh [server 源码目录] [输出 zip 路径]
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT="$(dirname -- "$HERE")"
 SERVER="${1:-$PROJECT/源码/server}"
-OUT="${2:-$HERE/服务端离线包.zip}"
+OUT="${2:-$HERE/服务端离线包-完整.zip}"
 
 command -v docker >/dev/null || { echo '需要 Docker：先在本机安装并启动。' >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo '需要 docker compose 插件。' >&2; exit 1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在「不能联网」的服务器上运行：导入镜像、准备目录、按 .env 启动。
+# 在「不能联网」的服务器上运行：导入镜像（如果包里有）、准备目录、按 .env 启动。
 # 用法：sudo bash 离线安装.sh [--up]
 set -euo pipefail
 
@@ -11,18 +11,25 @@ START=0
 command -v docker >/dev/null || { echo '本机没有 Docker，先按教程第 3 节离线安装 Docker。' >&2; exit 1; }
 
 IMG="$HERE/images"
-[ -d "$IMG" ] || { echo "缺少 $IMG：这个包不是用 打包离线包.sh 生成的。" >&2; exit 1; }
+img_ok=0
+if [ -d "$IMG" ] && compgen -G "$IMG/*.tar" >/dev/null; then img_ok=1; fi
 
-echo '[1/3] 导入镜像'
-for t in "$IMG"/*.tar; do
-    [ -f "$t" ] || continue
-    echo "  docker load <- $(basename "$t")"
-    docker load -i "$t" >/dev/null
-done
-for f in "$IMG"/*.image; do
-    [ -f "$f" ] || continue
-    docker image inspect "$(cat "$f")" >/dev/null 2>&1 || { echo "镜像导入失败：$(cat "$f")" >&2; exit 1; }
-done
+if [ "$img_ok" = 1 ]; then
+    echo '[1/3] 导入镜像'
+    for t in "$IMG"/*.tar; do
+        echo "  docker load <- $(basename "$t")"
+        docker load -i "$t" >/dev/null
+    done
+    for f in "$IMG"/*.image; do
+        [ -f "$f" ] || continue
+        docker image inspect "$(cat "$f")" >/dev/null 2>&1 || { echo "镜像导入失败：$(cat "$f")" >&2; exit 1; }
+    done
+else
+    echo '[1/3] 这个包里没有镜像（仓库里的 zip 只含源码）'
+    echo '      二选一：'
+    echo '      A. 在能联网、有 Docker 的机器上运行 打包离线包.sh，把生成的 服务端离线包-完整.zip 拷进来重装；'
+    echo '      B. 本机已有 ubuntu:22.04 与 coturn 镜像时，直接执行 docker compose build 补齐。'
+fi
 
 echo '[2/3] 准备配置'
 cd "$HERE/server"
