@@ -84,6 +84,43 @@ docker compose version
 
 ---
 
+## 3.5 离线安装（服务器不能联网时）
+
+服务器访问不了外网、或 Docker Hub 拉不动镜像时，用离线包：在能联网的机器上打一次包，传进内网解压即用。
+
+**第 1 步：在有网的同架构 Linux 机器上打包。** 要求 Docker + docker compose 插件 + zip，CPU 架构要和服务器一致（都是 x86_64 或都是 arm64）。
+
+```bash
+cd 服务端离线包
+bash 打包离线包.sh
+```
+
+产出的 `服务端离线包.zip` 里有：`server/`（源码 + compose + `.env.example`）、`images/`（服务端与 coturn 的镜像 tar）、`离线安装.sh`。
+详细说明见 [服务端离线包 README](../服务端离线包/README.md)。
+
+**第 2 步：把 zip 传到服务器并解压。** 用 FinalShell 左侧文件树把 `服务端离线包.zip` 拖到 `/root`，然后在终端执行：
+
+```bash
+cd /root
+unzip -o 服务端离线包.zip -d /opt/crossdesk-offline
+cd /opt/crossdesk-offline
+bash 离线安装.sh
+```
+
+脚本会 `docker load` 两个镜像、从模板生成 `.env`、建好 `data` 和 `logs`，并提示你还需要填哪些项。
+
+**第 3 步：填 `.env` 并启动。** 内容与第 4 节的必改项相同，改完执行：
+
+```bash
+cd /opt/crossdesk-offline/server
+docker compose up -d
+docker compose ps
+```
+
+之后导入证书、自检、客户端连调，都与下面的在线流程一致。
+
+---
+
 ## 4. 拉服务端源码并改配置
 
 ```bash
