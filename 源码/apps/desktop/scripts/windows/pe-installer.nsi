@@ -32,10 +32,12 @@ InstallDir "$PROGRAMFILES64\CrossDesk PE"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-; 只有「选择安装位置 → 安装」两步；命令行 /S 时全静默，/D=目录 可指定位置。
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
 !define MUI_ABORTWARNING
-; Install application files under the protected Program Files directory.
+Var MaintenanceUninstall
+; Fresh installations skip maintenance; /S retains unattended repair.
+Page custom MaintenancePage MaintenanceLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -89,6 +91,52 @@ Function .onVerifyInstDir
             Abort
         ${EndIf}
     ${EndIf}
+FunctionEnd
+
+Function MaintenancePage
+    ReadRegStr $0 HKLM "${UNINSTALL}" "InstallLocation"
+    ${If} $0 != $INSTDIR
+        Abort
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "维护 CrossDesk PE" "请选择修复现有安装或卸载。"
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        !insertmacro Fail "未能打开维护页面。" 11
+    ${EndIf}
+    ${NSD_CreateRadioButton} 0 8u 100% 14u "修复安装（重新部署程序和服务，保留个人设置）"
+    Pop $0
+    ${NSD_Check} $0
+    ${NSD_CreateRadioButton} 0 32u 100% 14u "卸载 CrossDesk PE"
+    Pop $MaintenanceUninstall
+    ${NSD_CreateLabel} 0 60u 100% 20u "请先从系统托盘退出 CrossDesk，再点下一步。"
+    Pop $0
+    nsDialogs::Show
+FunctionEnd
+
+Function MaintenanceLeave
+    ${NSD_GetState} $MaintenanceUninstall $0
+    ${If} $0 != ${BST_CHECKED}
+        Return
+    ${EndIf}
+    Call .onVerifyInstDir
+    !insertmacro CheckClientRunning ""
+    IfFileExists "$INSTDIR\CrossDesk.exe" maintenance_remove
+    MessageBox MB_ICONSTOP|MB_OK "程序文件已缺失，请先修复安装，再卸载。"
+    Abort
+
+    maintenance_remove:
+    ; Use this package's cleanup even when upgrading from an older uninstaller.
+    ClearErrors
+    WriteUninstaller "$INSTDIR\卸载.exe"
+    ${If} ${Errors}
+        !insertmacro Fail "未能更新卸载程序，请重试。" 11
+    ${EndIf}
+    Exec '"$INSTDIR\卸载.exe"'
+    ${If} ${Errors}
+        !insertmacro Fail "未能启动卸载程序，请重试。" 11
+    ${EndIf}
+    Quit
 FunctionEnd
 
 Section
