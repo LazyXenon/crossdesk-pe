@@ -1,4 +1,4 @@
-# 04 下载站部署（FinalShell + 1Panel）
+﻿# 04 下载站部署（FinalShell + 1Panel）
 
 目标：把自己编的 Windows 安装包和 Android APK 放到网上，用域名直接下载，例如 `https://cd.example.com/`。
 
@@ -242,6 +242,39 @@ Acme 账户就是你在证书机构那边的账号，用来申请和续期。
 ![站点 HTTPS：选已有证书](images/ui-09-https-on.png)
 
 保存后站点协议从 `HTTP` 变成 `HTTPS`，「证书过期时间」列会显示日期。
+
+### 5.4 保存后打不开、一直转圈怎么办（很重要）
+
+面板开 HTTPS 时会**自动往 `conf.d` 里追加一段 server 块**。如果之前手写过这个站点的配置，就会出现两份 `server_name` 相同、都监听 443 的块，`nginx -t` 会提示：
+
+```
+nginx: [warn] conflicting server name "cd.example.com" on 0.0.0.0:443, ignored
+```
+
+更麻烦的是它会生成这样的块：同一个块里同时 `listen 80` 和 `listen 443`，并且有一条 `location / { return 301 https://$host$request_uri; }`。结果 **443 的请求也被 301 到 443，浏览器无限重定向**，表现就是打不开、一直转圈。
+
+判断方法：
+
+```bash
+docker exec 1Panel-openresty-qNwE nginx -t 2>&1 | grep conflicting
+```
+
+有输出就是这个问题。
+
+修法（任选其一）：
+
+- **A. 从面板改**：站点详情 →「配置文件」，把内容替换成「命令版第 6 节」那份单块配置（80 跳转 + 443 服务，只有一个 443 块）；
+- **B. 从终端改**：直接覆盖 `/opt/1panel/apps/openresty/openresty/conf/conf.d/cd.example.com.conf`，然后
+
+```bash
+docker exec 1Panel-openresty-qNwE nginx -t
+docker exec 1Panel-openresty-qNwE nginx -s reload
+curl -skvo /dev/null --resolve cd.example.com:443:127.0.0.1 https://cd.example.com/ | head -3
+```
+
+看到 `HTTP/2 200` 就恢复了。
+
+> 一句话记法：**一个域名只能有一个监听 443 的 server 块**；块里不要写"把 / 无条件 301 到 https"，跳转只放在 `listen 80` 的那个块里。
 
 ## 第 6 步：验证
 
