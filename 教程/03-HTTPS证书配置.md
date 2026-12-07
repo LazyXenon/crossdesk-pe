@@ -125,24 +125,69 @@ curl -I http://cd.example.com/
 
 ---
 
-## 第 4 步：检查配置（这一步不能省）
+## 第 4 步：打不开时怎么定位（面板 UI 四看 + 一条命令）
 
-### 4.1 先看有没有冲突
+### 4.0 为什么"配了 HTTPS 反而进不去"
+
+九成是同一个原因：面板在开 HTTPS 时**追加了一个 server 块**，而那个块里写了"无条件跳转到 https"，同时又监听 443。于是 443 的请求被 301 到 443，浏览器无限重定向。
+
+![错误配置与正确配置对比](images/https-05-redirect-loop.png)
+
+同一份配置里还会出现**两个 server_name 相同、都监听 443 的块**，nginx 只认第一个，第二个被忽略——这才是"证书明明配了却没生效"的根因。
+
+### 4.1 面板 UI 四看：先判断卡在哪一层
+
+| 看哪里 | 看到什么 = 什么结论 |
+| --- | --- |
+| ① 网站列表「协议」列 | `HTTP` → 真的没启用；`HTTPS` 但打开报错 → 配置层问题（往下看） |
+| ② 站点「HTTPS」页 | 开关关着 / 「证书」下拉是空的 → 证书没挂上 |
+| ③ 站点「配置文件」页 | 出现两段 `server {` 且都有 `listen 443` → 重定向环 |
+| ④ 站点「日志」页 | 同一路径连续出现 `301` → 确认在循环；出现 `SSL_do_handshake` 错误 → 证书/协议问题 |
+
+**看 ①：网站列表的协议列**
+
+![网站列表：协议列与配置入口](images/https-06-list-protocol.png)
+
+点「配置」（图 ②）就进站点设置。
+
+**看 ②：站点 HTTPS 页**
+
+![HTTPS 页：开关与证书](images/https-02-enable.png)
+
+开关是灰的、或「证书」下拉为空（下图 ②），都说明证书没真正挂上。
+
+![证书设置：选账户和证书](images/https-03-cert-select.png)
+
+**看 ③：配置文件页**
+
+![配置文件页签](images/https-04-config.png)
+
+在这个编辑器里 Ctrl+F 搜 `listen 443`：**搜到两次就是重定向环**。
+
+**看 ④：日志页**
+
+![日志页：错误日志与网站日志](images/https-07-logs.png)
+
+点「错误日志」看 nginx 报错；点「网站日志」看访问记录——如果同一个路径反复出现 `301`，就是在循环。
+
+### 4.2 一条命令确认（比翻日志快）
 
 ```bash
 docker exec 1Panel-openresty-qNwE nginx -t 2>&1 | grep -E "conflicting|successful"
 ```
 
-- 只有 `test is successful` → 跳到 4.3 验证；
-- 出现 `conflicting server name "cd.example.com" on 0.0.0.0:443, ignored` → 继续 4.2。
+- 只有 `test is successful` → 配置没冲突，去打第 4.4 节的验证；
+- 出现 `conflicting server name "cd.example.com" on 0.0.0.0:443, ignored` → 就是 4.0 说的重定向环，按 4.3 改。
 
-这个警告的意思是：**同一个域名有两个监听 443 的 server 块**。面板会追加一个块，如果你之前手写过这个站点，两者就撞了。撞了之后常见后果是浏览器无限重定向、打不开。
+### 4.3 改成「两块结构」
 
-### 4.2 把配置改成「两块结构」
+规则三条：
 
-打开站点 → 顶部 **「配置文件」** 页签（下图 ①）→ 全选删掉，粘贴下面这段 → 点 **「保存并重载」**（下图 ②）。
+1. **一个域名只能有一个监听 443 的 server 块**；
+2. **"跳 https" 只能写在 `listen 80` 的块里**，不能写进 443 的块；
+3. 路径写容器内的 `/www/sites/...`，不是宿主机那串长路径。
 
-![配置文件页签与保存并重载](images/https-04-config.png)
+打开站点 → **「配置文件」** 页签 → 全选删掉 → 粘贴下面这段 → 点 **「保存并重载」**。
 
 ```nginx
 server {
@@ -187,27 +232,23 @@ server {
 }
 ```
 
-三条硬规则：
+不想用界面，也可以在终端改：
 
-1. **一个域名只能有一个监听 443 的 server 块**；
-2. **跳转只能写在 `listen 80` 的块里**，不能写进 443 的块（否则 443 自己跳 443，浏览器无限转圈）；
-3. 路径写**容器内**的 `/www/sites/...`，不是宿主机那串长路径。
+```bash
+F=/opt/1panel/apps/openresty/openresty/conf/conf.d/cd.example.com.conf
+cp "$F" "$F.bak-$(date +%m%d%H%M)"
+vi "$F"
+docker exec 1Panel-openresty-qNwE nginx -t
+docker exec 1Panel-openresty-qNwE nginx -s reload
+```
 
-### 4.3 再检查一次
+### 4.4 再检查一次
 
 ```bash
 docker exec 1Panel-openresty-qNwE nginx -t
 ```
 
-必须是 `syntax is ok` + `test is successful`，**且没有 conflicting 警告**。然后：
-
-```bash
-docker exec 1Panel-openresty-qNwE nginx -s reload
-```
-
-如果用的是「配置文件」页签的「保存并重载」，这两条它会自动做。
-
----
+必须是 `syntax is ok` + `test is successful`，**且没有 conflicting 警告**。用了「保存并重载」的话，这两步面板会自动做。
 
 ## 第 5 步：验证
 
