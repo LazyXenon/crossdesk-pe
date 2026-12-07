@@ -33,6 +33,35 @@ function Invoke-WslQuiet([string[]]$wslArgs) {
     finally { $ErrorActionPreference = $previous }
 }
 
+$runDir = Join-Path $env:LOCALAPPDATA 'crossdesk-pe-run'
+$markerPath = Join-Path $runDir ('started-' + [guid]::NewGuid().ToString('N'))
+# 生成 WSL 端的小启动器：中文路径写进 UTF-8 文件，命令行只出现纯英文路径。
+function Write-WslRunner([string]$keystoreWin, [string]$distWin) {
+    New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+    $envFile = Join-Path $runDir 'env.sh'
+    $runner = Join-Path $runDir 'run.sh'
+    $keyLinux = ''
+    if ($keystoreWin -and (Test-Path -LiteralPath $keystoreWin -PathType Leaf)) { $keyLinux = ConvertTo-WslPath $keystoreWin }
+    $envText = @(
+        "APK_SCRIPT='$(ConvertTo-WslPath (Join-Path $source 'apps\android\scripts\build-pe-apk.sh'))'",
+        "APK_DIST='$(if ($distWin) { ConvertTo-WslPath $distWin } else { '' })'",
+        "APK_KEYSTORE='$keyLinux'",
+        "RUN_MARKER='$(ConvertTo-WslPath $markerPath)'",
+        'export APK_SCRIPT APK_DIST APK_KEYSTORE RUN_MARKER'
+    ) -join "`n"
+    [IO.File]::WriteAllText($envFile, $envText + "`n", (New-Object Text.UTF8Encoding($false)))
+    $runnerText = @(
+        '#!/usr/bin/env bash',
+        'set -e',
+        ". '$(ConvertTo-WslPath $envFile)'",
+        ': > "$RUN_MARKER"',
+        'if [ -n "$APK_KEYSTORE" ]; then export CROSSDESK_PE_KEYSTORE="$APK_KEYSTORE"; fi',
+        'exec bash "$APK_SCRIPT" "$@"'
+    ) -join "`n"
+    [IO.File]::WriteAllText($runner, $runnerText + "`n", (New-Object Text.UTF8Encoding($false)))
+    return (ConvertTo-WslPath $runner)
+}
+
 $builder = Join-Path $source 'apps\desktop\scripts\windows\build-pe.ps1'
 if (!$SkipExe) {
     $xmake = Find-Tool 'xmake.exe' "$env:USERPROFILE\xmake\xmake.exe"
@@ -51,26 +80,51 @@ if (!$SkipExe) {
 }
 
 $key = if ($env:CROSSDESK_PE_KEYSTORE) { $env:CROSSDESK_PE_KEYSTORE } else { Join-Path $env:USERPROFILE '.crossdesk-pe\crossdesk-pe.jks' }
-$signPass = if ($env:CROSSDESK_PE_STORE_PASS) { $env:CROSSDESK_PE_STORE_PASS } else { 'crossdeskpe' }
-if (!(Test-Path -LiteralPath $key -PathType Leaf)) {
-    # 没有签名文件时用默认口令自动生成一把，免去第一次还要手敲密码。
-    $keytool = Get-Command keytool.exe -ErrorAction SilentlyContinue
-    if (!$keytool -and $env:JAVA_HOME) { $cand = Join-Path $env:JAVA_HOME 'bin\keytool.exe'; if (Test-Path -LiteralPath $cand) { $keytool = Get-Item -LiteralPath $cand } }
-    if (!$keytool) { $missing += 'JDK（keytool 用来生成签名文件）：02 教程第 4.2 节' }
-    else {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $key) | Out-Null
-        # keytool 把进度写到 stderr，在 Stop 策略下会被当成致命错误。
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            & $keytool.Source -genkeypair -noprompt -keystore $key -alias crossdesk-pe -keyalg RSA -keysize 3072 -validity 10950 `
-                -storepass $signPass -keypass $signPass -dname 'CN=CrossDesk PE, OU=PE, O=CrossDesk PE, C=CN' 2>&1 | Out-Null
-        }
-        finally { $ErrorActionPreference = $prevPref }
-        if (!(Test-Path -LiteralPath $key -PathType Leaf)) { $missing += 'APK 签名文件生成失败：检查 JDK 是否完整（02 教程第 4.2 节）' }
-        else { Write-Host ("  已生成 APK 签名文件：{0}`n  口令：{1}（请备份这个文件和口令，换掉后旧 APK 无法覆盖升级）" -f $key, $signPass) -ForegroundColor Cyan }
+$defaultPass = 'crossdeskpe'
+$signPass = $env:CROSSDESK_PE_STORE_PASS
+
+# 签名文件缺失不拦编译：编 APK 时会用选定口令自动生成。
+function Resolve-SigningPassword {
+    if ($signPass) { return $signPass }
+    if ($env:CROSSDESK_PE_NONINTERACTIVE) { return $defaultPass }
+    Write-Host '  APK 需要签名才能安装。口令直接回车 = 默认 crossdeskpe；也可以填你自己的口令。'
+    $secure = Read-Host 'APK 签名口令（输入不回显，回车用默认值）' -AsSecureString
+    $plain = ''
+    if ($secure.Length -gt 0) {
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
     }
+    $global:signPass = if ($plain) { $plain } else { $defaultPass }
+    return $global:signPass
 }
+
+function Ensure-Keystore {
+    if (Test-Path -LiteralPath $key -PathType Leaf) { return $true }
+    $keytool = Get-Command keytool.exe -ErrorAction SilentlyContinue
+    if (!$keytool -and $env:JAVA_HOME) {
+        $cand = Join-Path $env:JAVA_HOME 'bin\keytool.exe'
+        if (Test-Path -LiteralPath $cand) { $keytool = Get-Item -LiteralPath $cand }
+    }
+    if (!$keytool) {
+        Write-Host '  找不到 keytool（JDK），无法生成签名文件：见 02 教程第 4.2 节。' -ForegroundColor Red
+        return $false
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $key) | Out-Null
+    # keytool 把进度写到 stderr，在 Stop 策略下会被当成致命错误。
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $keytool.Source -genkeypair -noprompt -keystore $key -alias crossdesk-pe -keyalg RSA -keysize 3072 -validity 10950 `
+            -storepass $signPass -keypass $signPass -dname 'CN=CrossDesk PE, OU=PE, O=CrossDesk PE, C=CN' 2>&1 | Out-Null
+    }
+    finally { $ErrorActionPreference = $prevPref }
+    if (!(Test-Path -LiteralPath $key -PathType Leaf)) {
+        Write-Host '  签名文件生成失败：检查 JDK 是否完整（02 教程第 4.2 节）。' -ForegroundColor Red
+        return $false
+    }
+    Write-Host ("  已生成 APK 签名文件：{0}`n  口令：{1}（请备份这个文件和口令；换掉后旧 APK 无法覆盖升级）" -f $key, $signPass) -ForegroundColor Cyan
+    return $true
+}
+
 if (Test-Path -LiteralPath $key -PathType Leaf) {
     $key = (Resolve-Path -LiteralPath $key).Path
     if ($key.StartsWith($project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $missing += 'APK 签名文件必须放到项目外：02 教程第 5 节' }
@@ -96,31 +150,10 @@ else {
 $runner = $null
 if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
     if ((Invoke-WslQuiet @('-d', 'Ubuntu', '--', 'true')) -eq 0) {
-        $runDir = Join-Path $env:LOCALAPPDATA 'crossdesk-pe-run'
-        New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-        $marker = Join-Path $runDir ('started-' + [guid]::NewGuid().ToString('N'))
-        $envFile = Join-Path $runDir 'env.sh'
-        $runner = Join-Path $runDir 'run.sh'
-        $envText = @(
-            "APK_SCRIPT='$(ConvertTo-WslPath (Join-Path $source 'apps\android\scripts\build-pe-apk.sh'))'",
-            "APK_DIST='$(if ($config) { ConvertTo-WslPath (Join-Path $project 'dist') } else { '' })'",
-            "APK_KEYSTORE='$(if ($key -and (Test-Path -LiteralPath $key -PathType Leaf)) { ConvertTo-WslPath $key } else { '' })'",
-            "RUN_MARKER='$(ConvertTo-WslPath $marker)'",
-            'export APK_SCRIPT APK_DIST APK_KEYSTORE RUN_MARKER'
-        ) -join "`n"
-        [IO.File]::WriteAllText($envFile, $envText + "`n", (New-Object Text.UTF8Encoding($false)))
-        $runnerText = @(
-            '#!/usr/bin/env bash',
-            "set -e",
-            ". '$(ConvertTo-WslPath $envFile)'",
-            ': > "$RUN_MARKER"',
-            'if [ -n "$APK_KEYSTORE" ]; then export CROSSDESK_PE_KEYSTORE="$APK_KEYSTORE"; fi',
-            'exec bash "$APK_SCRIPT" "$@"'
-        ) -join "`n"
-        [IO.File]::WriteAllText($runner, $runnerText + "`n", (New-Object Text.UTF8Encoding($false)))
-        $runnerLinux = ConvertTo-WslPath $runner
+        $runnerLinux = Write-WslRunner $key (Join-Path $project 'dist')
+        $runner = $runnerLinux
         $checkExit = Invoke-WslQuiet @('-d', 'Ubuntu', '--', 'bash', $runnerLinux, '--check')
-        if (!(Test-Path -LiteralPath $marker)) {
+        if (!(Test-Path -LiteralPath $markerPath)) {
             $missing += 'WSL 调用失败：确认 `wsl -d Ubuntu` 能进入 Ubuntu（02 教程第 4.1 节）'
         }
         elseif ($checkExit -ne 0) {
@@ -170,19 +203,24 @@ if (!$SkipExe) {
 
 if (!$SkipApk) {
     Write-Host '编译 Android APK ...'
-    # 口令已由上一步确定（默认 crossdeskpe，或你设的 CROSSDESK_PE_STORE_PASS），不再打断询问。
-    $env:CROSSDESK_PE_STORE_PASS = $signPass
-    if (!$env:CROSSDESK_PE_KEY_PASS) { $env:CROSSDESK_PE_KEY_PASS = $signPass }
-    $env:CROSSDESK_PE_KEYSTORE = $key
-    $env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEYSTORE', 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object { $_ }) -join ':'
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }
-    finally { $ErrorActionPreference = $previousPreference }
-    if ($apkExit -or !(Publish-Artifact $apkName)) {
-        $failed += 'Android APK'
-        Write-Host '  APK 编译失败，见上方输出。' -ForegroundColor Red
-        if ($apkExit) { Write-Host ("  若提示口令错误：你的签名文件不是用默认口令建的，先设置 `$env:CROSSDESK_PE_STORE_PASS='你的口令' 再重跑。") -ForegroundColor Yellow }
+    $signPass = Resolve-SigningPassword
+    if (!(Ensure-Keystore)) { $failed += 'Android APK（签名文件不可用）' }
+    else {
+        Write-Host ("  使用签名文件：{0}" -f $key)
+        $env:CROSSDESK_PE_STORE_PASS = $signPass
+        if (!$env:CROSSDESK_PE_KEY_PASS) { $env:CROSSDESK_PE_KEY_PASS = $signPass }
+        # 启动器在签名文件就绪后重建，确保 WSL 拿到的路径真实存在。
+        $runnerLinux = Write-WslRunner $key $dist
+        $env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object { $_ }) -join ':'
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $previousPreference }
+        if ($apkExit -or !(Publish-Artifact $apkName)) {
+            $failed += 'Android APK'
+            Write-Host '  APK 编译失败，见上方输出。' -ForegroundColor Red
+            if ($apkExit) { Write-Host ("  若提示口令错误：这个签名文件不是用当前口令建的，先设置 `$env:CROSSDESK_PE_STORE_PASS='正确口令' 再重跑。") -ForegroundColor Yellow }
+        }
     }
 }
 
