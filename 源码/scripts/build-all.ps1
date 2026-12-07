@@ -152,7 +152,9 @@ if (!$SkipExe) {
 if (!$SkipApk) {
     Write-Host '编译 Android APK ...'
     if (!$env:CROSSDESK_PE_STORE_PASS) {
-        $secure = Read-Host 'APK 签名口令（不显示输入；留空则跳过 APK）' -AsSecureString
+        Write-Host '  这是你在教程第 5 节给 .jks 签名文件设的口令（不是账号密码）。'
+        Write-Host '  只需要 Windows 安装包：直接回车，跳过 APK。'
+        $secure = Read-Host 'APK 签名口令（输入不回显；留空跳过 APK）' -AsSecureString
         $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
         if ($plain) {
             $env:CROSSDESK_PE_STORE_PASS = $plain
