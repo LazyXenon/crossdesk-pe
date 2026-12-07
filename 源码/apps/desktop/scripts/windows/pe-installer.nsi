@@ -36,6 +36,8 @@ SetCompressor /SOLID lzma
 !include "nsDialogs.nsh"
 !define MUI_ABORTWARNING
 Var MaintenanceUninstall
+; 安装位置可选，但服务由 LocalSystem 运行，因此拒绝普通用户可写的目录。
+!insertmacro MUI_PAGE_DIRECTORY
 ; Fresh installations skip maintenance; /S retains unattended repair.
 Page custom MaintenancePage MaintenanceLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -60,8 +62,6 @@ Function .onInit
     ${IfNot} ${RunningX64}
         !insertmacro Fail "此安装包仅用于 64 位 Windows。" 1
     ${EndIf}
-    ; A LocalSystem service must not load binaries from writable folders.
-    StrCpy $INSTDIR "$PROGRAMFILES64\CrossDesk PE"
     SetShellVarContext all
     SetRegView 32
     ReadRegStr $0 HKLM "${OFFICIAL}" "UninstallString"
@@ -73,11 +73,62 @@ Function .onInit
     ${If} $0 != ""
         !insertmacro Fail "检测到正式版 CrossDesk。此安装包不会覆盖它。请先备份数据并通过 Windows 设置卸载旧正式版。" 2
     ${EndIf}
-    ; Do not reuse paths from older builds that allowed arbitrary directories.
+    ; 已装过就把上次选的位置作为默认值；命令行 /D= 指定的位置优先。
+    System::Call 'kernel32::GetCommandLineW() w .r1'
+    ClearErrors
+    ${GetOptions} $1 "/D=" $2
+    ${If} ${Errors}
+        ReadRegStr $0 HKLM "${UNINSTALL}" "InstallLocation"
+        ${If} $0 != ""
+            StrCpy $INSTDIR $0
+        ${EndIf}
+    ${EndIf}
 FunctionEnd
 
-; 目录页点「安装」时校验：不允许装进别人的目录或目录链接。
+; 点「安装」时校验位置：必须绝对路径、不能是盘根、不能是目录链接，
+; 也不能落在普通用户可写的目录（服务以 LocalSystem 运行，避免被替换利用）。
 Function .onVerifyInstDir
+    ${If} $INSTDIR == ""
+        Abort
+    ${EndIf}
+    ; 必须是 X:\ 开头的本地路径
+    StrCpy $3 $INSTDIR 2
+    StrCpy $4 $INSTDIR 1
+    ${If} $4 == "\"
+        MessageBox MB_ICONSTOP "请选择带盘符的本机目录，例如 D:\Apps\CrossDesk PE。" /SD IDOK
+        Abort
+    ${EndIf}
+    ${If} $3 == ""
+        Abort
+    ${EndIf}
+    ; 拒绝根目录
+    StrCpy $5 $INSTDIR "" -1
+    StrCpy $6 $INSTDIR 3
+    ${If} $6 == "$3\"
+    ${AndIf} $5 == "\"
+        MessageBox MB_ICONSTOP "不能装到磁盘根目录，请另建子文件夹。" /SD IDOK
+        Abort
+    ${EndIf}
+    ; 拒绝用户目录、桌面、临时目录（服务以 LocalSystem 运行，不能从普通用户可改的位置加载程序）
+    StrLen $9 $PROFILE
+    StrCpy $R0 $INSTDIR $9
+    StrCmp $R0 $PROFILE unsafe_dir
+    StrLen $9 $DESKTOP
+    StrCpy $R0 $INSTDIR $9
+    StrCmp $R0 $DESKTOP unsafe_dir
+    StrLen $9 $TEMP
+    StrCpy $R0 $INSTDIR $9
+    StrCmp $R0 $TEMP unsafe_dir
+    StrLen $9 $DOCUMENTS
+    StrCpy $R0 $INSTDIR $9
+    StrCmp $R0 $DOCUMENTS unsafe_dir
+    Goto dir_checked
+
+    unsafe_dir:
+    MessageBox MB_ICONSTOP "该目录在用户目录/桌面/临时目录下，服务会从可被普通用户替换的位置加载程序。请改用 C:\Program Files 或 D:\Apps 这类受保护目录。" /SD IDOK
+    Abort
+
+    dir_checked:
     System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
     ${If} $0 != -1
         IntOp $1 $0 & 0x400
@@ -87,8 +138,20 @@ Function .onVerifyInstDir
         ${EndIf}
         ReadRegStr $2 HKLM "${UNINSTALL}" "InstallLocation"
         ${If} $2 != $INSTDIR
-            MessageBox MB_ICONSTOP "该目录已存在且不属于 CrossDesk PE，请另选目录。" /SD IDOK
-            Abort
+            ; 允许选用空目录，避免挡住正常的自定义位置
+            FindFirst $1 $2 "$INSTDIR\*.*"
+            loop_dir:
+                StrCmp $2 "" dir_empty
+                StrCmp $2 "." next_dir
+                StrCmp $2 ".." next_dir
+                FindClose $1
+                MessageBox MB_ICONSTOP "该目录已有其他文件且不属于 CrossDesk PE，请另选目录。" /SD IDOK
+                Abort
+            next_dir:
+                FindNext $1 $2
+                Goto loop_dir
+            dir_empty:
+                FindClose $1
         ${EndIf}
     ${EndIf}
 FunctionEnd
@@ -140,8 +203,10 @@ Function MaintenanceLeave
 FunctionEnd
 
 Section
-    StrCpy $INSTDIR "$PROGRAMFILES64\CrossDesk PE"
+    ; $INSTDIR 由目录页决定（默认上次安装的位置，可改成新位置）。
     Call .onVerifyInstDir
+    ; 记住旧位置，装好新版后把旧目录清掉，避免同一个程序留两份。
+    ReadRegStr $8 HKLM "${UNINSTALL}" "InstallLocation"
     !insertmacro CheckClientRunning ""
     ReadRegStr $0 HKLM "${SERVICE}" "ImagePath"
     ${If} $0 != ""
@@ -189,6 +254,21 @@ Section
     ${EndIf}
     CreateShortCut "$DESKTOP\CrossDesk PE.lnk" "$INSTDIR\CrossDesk.exe"
     CreateShortCut "$SMPROGRAMS\CrossDesk PE.lnk" "$INSTDIR\CrossDesk.exe"
+    ; 换了安装位置：新版已经就绪、服务也指向新目录，这时再清旧目录。
+    ${If} $8 != ""
+    ${AndIf} $8 != $INSTDIR
+        Delete "$8\CrossDesk.exe"
+        Delete "$8\crossdesk_service.exe"
+        Delete "$8\crossdesk_session_helper.exe"
+        Delete "$8\crossdesk_privacy_cursor_helper.exe"
+        Delete "$8\crossdesk_privacy_window.dll"
+        Delete "$8\slint_cpp.dll"
+        Delete "$8\wgc_plugin.dll"
+        Delete "$8\LICENSE"
+        Delete "$8\卸载.exe"
+        RMDir /r "$8\usbmmidd_v2"
+        RMDir "$8"
+    ${EndIf}
     ; Ask the interactive Explorer to open the installed app, not an elevated
     ; child process of the installer. This uses the signed-in user's profile.
     ${GetParameters} $0
@@ -203,8 +283,13 @@ Section "Uninstall"
     SetShellVarContext all
     SetRegView 64
     ReadRegStr $INSTDIR HKLM "${UNINSTALL}" "InstallLocation"
-    ${If} $INSTDIR != "$PROGRAMFILES64\CrossDesk PE"
-        !insertmacro Fail "没有找到位于标准目录的 CrossDesk PE 安装。" 9
+    ${If} $INSTDIR == ""
+        !insertmacro Fail "没有找到属于 CrossDesk PE 的安装记录。" 9
+    ${EndIf}
+    ; 安装位置可以是用户自选目录，只校验它是本机绝对路径、存在且不是目录链接。
+    StrCpy $4 $INSTDIR 1
+    ${If} $4 == "\"
+        !insertmacro Fail "安装记录指向了无效路径，已停止卸载。" 9
     ${EndIf}
     System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
     IntOp $1 $0 & 0x400
