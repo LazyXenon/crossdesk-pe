@@ -121,42 +121,70 @@ Write-Host '环境检查通过。'
 if ($Check) { exit 0 }
 
 $dist = Join-Path $project 'dist'
-$stage = Join-Path $project ('.pe-stage-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+# 固定暂存目录，避免每轮在项目根留下 .pe-stage-* 文件夹。
+$stage = Join-Path $dist '.stage'
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 $stageLinux = ConvertTo-WslPath $stage
+$exeName = "CrossDesk-$($config.版本)-Setup-x64.exe"
+$apkName = "CrossDesk-$($config.版本)-arm64.apk"
+$failed = @()
+
+# 每个产物编译成功就立刻放进 dist，后面一步失败也不影响已经可用的安装包。
+function Publish-Artifact([string]$name) {
+    $from = Join-Path $stage $name
+    if (!(Test-Path -LiteralPath $from -PathType Leaf)) { return $false }
+    Move-Item -LiteralPath $from -Destination (Join-Path $dist $name) -Force
+    Write-Host ("  -> {0}" -f (Join-Path $dist $name)) -ForegroundColor Green
+    return $true
+}
+
 if (!$SkipExe) {
+    Write-Host '编译 Windows 安装包 ...'
     $global:LASTEXITCODE = 0
     & $builder -OutputDirectory $stage
-    if ($LASTEXITCODE) { throw 'EXE 编译失败。' }
+    if ($LASTEXITCODE -or !(Publish-Artifact $exeName)) {
+        $failed += 'Windows 安装包'
+        Write-Host '  Windows 安装包编译失败，见上方输出。' -ForegroundColor Red
+    }
 }
+
 if (!$SkipApk) {
+    Write-Host '编译 Android APK ...'
     if (!$env:CROSSDESK_PE_STORE_PASS) {
-        $secure = Read-Host 'APK 签名口令（不显示输入；留空则沿用已保存的环境变量）' -AsSecureString
+        $secure = Read-Host 'APK 签名口令（不显示输入；留空则跳过 APK）' -AsSecureString
         $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
         if ($plain) {
             $env:CROSSDESK_PE_STORE_PASS = $plain
             if (!$env:CROSSDESK_PE_KEY_PASS) { $env:CROSSDESK_PE_KEY_PASS = $plain }
         }
     }
-    $env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEYSTORE', 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object { $_ }) -join ':'
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }
-    finally { $ErrorActionPreference = $previousPreference }
-    if ($apkExit) { throw 'APK 编译失败；dist 中的旧成品未被覆盖。' }
-}
-$names = @("CrossDesk-$($config.版本)-Setup-x64.exe", "CrossDesk-$($config.版本)-arm64.apk")
-foreach ($name in $names) {
-    if (Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf) { continue }
-    if (($SkipExe -and $name -like '*.exe') -or ($SkipApk -and $name -like '*.apk')) { continue }
-    throw "缺少本轮产物 $name"
-}
-New-Item -ItemType Directory -Force -Path $dist | Out-Null
-foreach ($name in $names) {
-    $from = Join-Path $stage $name
-    if (Test-Path -LiteralPath $from -PathType Leaf) {
-        Move-Item -LiteralPath $from -Destination (Join-Path $dist $name) -Force
-        Write-Host (Join-Path $dist $name)
+    if (!$env:CROSSDESK_PE_STORE_PASS) {
+        $failed += 'Android APK（没有签名口令）'
+        Write-Host '  跳过 APK：没有签名口令。' -ForegroundColor Yellow
+    }
+    else {
+        $env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEYSTORE', 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object { $_ }) -join ':'
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $previousPreference }
+        if ($apkExit -or !(Publish-Artifact $apkName)) {
+            $failed += 'Android APK'
+            Write-Host '  APK 编译失败，见上方输出。' -ForegroundColor Red
+        }
     }
 }
-Write-Host '构建完成。'
+
+Write-Host ''
+foreach ($name in @($exeName, $apkName)) {
+    $path = Join-Path $dist $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        Write-Host ("可用产物：{0}  {1:N1} MB" -f $path, ((Get-Item $path).Length / 1MB))
+    }
+}
+if ($failed.Count) {
+    Write-Host ("以下项目没有产出：{0}" -f ($failed -join '、')) -ForegroundColor Yellow
+    exit 1
+}
+Write-Host '构建完成：安装包和 APK 都在 dist。' -ForegroundColor Green
