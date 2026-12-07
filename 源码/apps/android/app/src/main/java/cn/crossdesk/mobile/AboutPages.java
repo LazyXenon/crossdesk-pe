@@ -1,5 +1,7 @@
 package cn.crossdesk.mobile;
 
+import java.util.List;
+
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
@@ -8,7 +10,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.util.List;
+
 import static cn.crossdesk.mobile.MobileUi.*;
 
 /** Mirrors the iOS About / component / source / document navigation. */
@@ -28,10 +30,13 @@ final class AboutPages {
     void show(){
         LinearLayout content=activity.formPage("about",L10n.tr("关于 CrossDesk"),settings);
         LinearLayout version=activity.section(content,"");value(version,L10n.tr("版本"),applicationVersion());
-        updateRow=ui.row();updateRow.setPadding(ui.dp(16),0,ui.dp(16),0);updateRow.addView(activity.updateDot(),ui.size(8,8));
-        updateLink=ui.action("",BLUE,()->open("https://crossdesk.cn"));updateLink.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);updateLink.setPadding(ui.dp(8),ui.dp(12),0,ui.dp(12));updateRow.addView(updateLink,new LinearLayout.LayoutParams(0,-2,1));version.addView(updateRow);
-        updateStatus=ui.text("",13,false);updateStatus.setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8));version.addView(updateStatus);
-        checkButton=ui.action(L10n.tr("检查更新"),BLUE,activity::checkAppUpdates);version.addView(checkButton);renderUpdates();ui.gap(content,28);
+        if(AppUpdateChecker.sEnabled){
+            updateRow=ui.row();updateRow.setPadding(ui.dp(16),0,ui.dp(16),0);updateRow.addView(activity.updateDot(),ui.size(8,8));
+            updateLink=ui.action("",BLUE,()->open("https://crossdesk.cn"));updateLink.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);updateLink.setPadding(ui.dp(8),ui.dp(12),0,ui.dp(12));updateRow.addView(updateLink,new LinearLayout.LayoutParams(0,-2,1));version.addView(updateRow);
+            updateStatus=ui.text("",13,false);updateStatus.setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8));version.addView(updateStatus);
+            checkButton=ui.action(L10n.tr("检查更新"),BLUE,activity::checkAppUpdates);version.addView(checkButton);renderUpdates();
+        }
+        ui.gap(content,28);
         if(catalog==null){unavailable(content);return;}
         LinearLayout links=activity.section(content,"");
         activity.link(links,L10n.tr("软件许可"),"",()->component(catalog.find("crossdesk"),this::show));ui.divider(links);
@@ -44,6 +49,7 @@ final class AboutPages {
     }
     void renderUpdates(){
         if(updateStatus==null)return;
+        if(!AppUpdateChecker.sEnabled){updateRow.setVisibility(View.GONE);updateStatus.setVisibility(View.GONE);if(checkButton!=null)checkButton.setVisibility(View.GONE);return;}
         updateRow.setVisibility(updates.updateAvailable()?View.VISIBLE:View.GONE);
         updateLink.setText(L10n.format("新版本可用：v{0}",updates.availableVersion));
         String status=!activity.hasNetworkConsent()?L10n.tr("完成隐私授权后可检查更新"):switch(updates.status){

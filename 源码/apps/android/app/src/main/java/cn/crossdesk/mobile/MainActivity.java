@@ -165,6 +165,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sessionDefaults = preferences;
         // PE 自托管版本号是 1.7.8pe，上游官方清单永远"更新"，这层比较只会误报拦截。
         RemoteVersionCheck.sEnabled = false;
+        // 自更新检查同样关掉：关于页不再显示"新版本可用"，也不再访问上游版本服务。
+        AppUpdateChecker.sEnabled = false;
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();

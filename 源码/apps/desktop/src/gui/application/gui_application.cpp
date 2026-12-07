@@ -2744,8 +2744,14 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->on_check_for_updates([this] {
+    // PE 自托管版不连上游版本服务：点"检查更新"也不发请求，界面维持原状。
+#ifdef CROSSDESK_PE_HOST
+    SyncMainWindow();
+    return;
+#else
     update_checker_->RequestCheck();
     SyncMainWindow();
+#endif
   });
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);

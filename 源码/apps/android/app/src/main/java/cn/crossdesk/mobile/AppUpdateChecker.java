@@ -5,6 +5,11 @@ import java.util.function.BiFunction;
 /** Main-thread local-app checks triggered by visits, session endings and manual requests. */
 final class AppUpdateChecker {
     enum Status { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, FAILED }
+    /**
+     * 自托管 PE 版本号带 pe 后缀，上游发布清单永远"更新"，这个检查只会误报。
+     * MainActivity 在 PE 构建里关掉它：不联网、不显示新版本、不显示检查按钮。
+     */
+    static volatile boolean sEnabled = true;
     private final String currentVersion;
     private final RemoteVersionCheck.Fetcher fetcher;
     private final BiFunction<String, byte[], String> compare;
@@ -27,9 +32,10 @@ final class AppUpdateChecker {
         this.changed = changed;
     }
 
-    boolean updateAvailable() { return !availableVersion.isEmpty(); }
+    boolean updateAvailable() { return sEnabled && !availableVersion.isEmpty(); }
 
     void setEnabled(boolean value) {
+        if (!sEnabled) { enabled = false; return; }
         if (enabled == value) return;
         enabled = value;
         if (enabled) { checkNow(); return; }
@@ -43,6 +49,7 @@ final class AppUpdateChecker {
     }
 
     void checkNow() {
+        if (!sEnabled) return;
         if (!enabled || status == Status.CHECKING) return;
         status = Status.CHECKING;
         changed.run();
