@@ -130,6 +130,15 @@ if (!$SkipExe) {
     if ($LASTEXITCODE) { throw 'EXE 编译失败。' }
 }
 if (!$SkipApk) {
+    if (!$env:CROSSDESK_PE_STORE_PASS) {
+        $secure = Read-Host 'APK 签名口令（不显示输入；留空则沿用已保存的环境变量）' -AsSecureString
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+        if ($plain) {
+            $env:CROSSDESK_PE_STORE_PASS = $plain
+            if (!$env:CROSSDESK_PE_KEY_PASS) { $env:CROSSDESK_PE_KEY_PASS = $plain }
+        }
+    }
+    $env:WSLENV = (@($env:WSLENV, 'CROSSDESK_PE_KEYSTORE', 'CROSSDESK_PE_KEY_ALIAS', 'CROSSDESK_PE_STORE_PASS', 'CROSSDESK_PE_KEY_PASS') | Where-Object { $_ }) -join ':'
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { & wsl.exe -d Ubuntu -- bash $runnerLinux $stageLinux; $apkExit = $LASTEXITCODE }

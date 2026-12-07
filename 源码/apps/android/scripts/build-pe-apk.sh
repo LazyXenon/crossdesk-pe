@@ -67,6 +67,10 @@ TARGET="$DIST/CrossDesk-$VERSION-arm64.apk"
 pass_args=()
 if [ -n "${CROSSDESK_PE_STORE_PASS:-}" ]; then pass_args+=(--ks-pass env:CROSSDESK_PE_STORE_PASS); fi
 if [ -n "${CROSSDESK_PE_KEY_PASS:-}" ]; then pass_args+=(--key-pass env:CROSSDESK_PE_KEY_PASS); fi
+if [ ${#pass_args[@]} -eq 0 ] && [ ! -t 0 ]; then
+    echo '没有签名口令且当前不是交互终端：请先设置 CROSSDESK_PE_STORE_PASS（可选 CROSSDESK_PE_KEY_PASS）再重试。' >&2
+    exit 3
+fi
 "$JAVA_HOME/bin/java" -jar "$BUILD_TOOLS/lib/apksigner.jar" sign \
     --ks "$KS" --ks-key-alias "$ALIAS" "${pass_args[@]}" --v4-signing-enabled false --out "$TARGET" "$ALIGNED"
 "$JAVA_HOME/bin/java" -jar "$BUILD_TOOLS/lib/apksigner.jar" verify "$TARGET"
