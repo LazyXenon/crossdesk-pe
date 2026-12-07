@@ -24,7 +24,7 @@ need test -x "$BUILD_TOOLS/zipalign"
 need test -x "$BUILD_TOOLS/aapt2"
 need test -f "$BUILD_TOOLS/lib/apksigner.jar"
 need test -f "$ANDROID_HOME/licenses/android-sdk-license"
-if [ "$missing" != 0 ]; then echo '请按 03-安卓编译.md 第 1 至 3 节手动补齐。' >&2; exit 1; fi
+if [ "$missing" != 0 ]; then echo '请按 02-客户端编译.md 第 4 节手动补齐。' >&2; exit 1; fi
 if [ "${1:-}" = --check ]; then exit 0; fi
 settings=$(python3 - "$PROJECT/服务器配置.json" "$PROJECT" <<'PY'
 import json, pathlib, re, sys
@@ -41,8 +41,8 @@ PY
 )
 mapfile -t fields <<< "$settings"
 HOST="${fields[0]}" PORT="${fields[1]}" VERSION="${fields[2]}" CA="${fields[3]}"
-KS="${CROSSDESK_PE_KEYSTORE:?请设置项目外的签名文件路径，见 03 教程第 4 节}"
-[ -f "$KS" ] || { echo '找不到签名文件，见 03 教程第 4 节' >&2; exit 1; }
+KS="${CROSSDESK_PE_KEYSTORE:?请设置项目外的签名文件路径，见 02 教程第 5 节}"
+[ -f "$KS" ] || { echo '找不到签名文件，见 02 教程第 5 节' >&2; exit 1; }
 ALIAS="${CROSSDESK_PE_KEY_ALIAS:-crossdesk-pe}"
 mkdir -p "$WORK" "$DIST"
 tar -C "$SOURCE" --exclude=.git --exclude=.native --exclude=.gradle --exclude=.xmake --exclude=build --exclude='*.jks' --exclude='*.keystore' --exclude='*.key' --exclude='*.pfx' \
