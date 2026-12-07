@@ -3,6 +3,19 @@ $ErrorActionPreference = 'Stop'
 $source = Split-Path $PSScriptRoot
 $project = Split-Path $source
 $missing = @()
+# 旧版本把中间文件堆在 源码\build（可达 1.4 GB）。新版改到项目外，
+# 这里把历史残留挪走，让项目目录保持干净；不留在项目里也不占 Git。
+$legacyBuild = Join-Path $source 'build'
+if (!$Check -and (Test-Path -LiteralPath $legacyBuild)) {
+    $trash = Join-Path $env:TEMP ('crossdesk-pe-oldbuild-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Move-Item -LiteralPath $legacyBuild -Destination $trash -Force
+        Write-Host "已把旧的 源码\build 移出项目（$trash，系统会自动清理）。"
+    }
+    catch {
+        Write-Host '提示：源码\build 是旧版残留，删不掉就手动删除，新版不会再用它。' -ForegroundColor Yellow
+    }
+}
 function Find-Tool($name, $fallback) {
     $tool = Get-Command $name -ErrorAction SilentlyContinue
     if ($tool) { return $tool.Source }
@@ -225,14 +238,27 @@ if (!$SkipApk) {
 }
 
 Write-Host ''
+Write-Host '==================================================================' -ForegroundColor Cyan
+Write-Host ' 交付物只有下面这些，双击安装包即可安装：' -ForegroundColor Cyan
+Write-Host '==================================================================' -ForegroundColor Cyan
+$produced = @()
 foreach ($name in @($exeName, $apkName)) {
     $path = Join-Path $dist $name
     if (Test-Path -LiteralPath $path -PathType Leaf) {
-        Write-Host ("可用产物：{0}  {1:N1} MB" -f $path, ((Get-Item $path).Length / 1MB))
+        $produced += $path
+        Write-Host ("  {0}" -f $path) -ForegroundColor Green
+        Write-Host ("     {0:N1} MB" -f ((Get-Item $path).Length / 1MB))
     }
 }
+Write-Host ''
+Write-Host '  说明：源码下的 build 目录只是编译中间文件（exe/dll/lib/exp），' -ForegroundColor DarkGray
+Write-Host '        不是安装包，别拿去分发。' -ForegroundColor DarkGray
 if ($failed.Count) {
     Write-Host ("以下项目没有产出：{0}" -f ($failed -join '、')) -ForegroundColor Yellow
     exit 1
 }
-Write-Host '构建完成：安装包和 APK 都在 dist。' -ForegroundColor Green
+Write-Host '构建完成。' -ForegroundColor Green
+# 交互运行时直接把产物文件夹弹出来，省得自己找。
+if ((-not [Console]::IsInputRedirected) -and $produced.Count) {
+    try { Start-Process -FilePath explorer.exe -ArgumentList $dist } catch { }
+}

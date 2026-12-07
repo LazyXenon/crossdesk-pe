@@ -1,4 +1,4 @@
-param([switch]$Check, [string]$OutputDirectory)
+﻿param([switch]$Check, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $project = Split-Path $source
@@ -43,11 +43,15 @@ $installer = Join-Path $distribution "CrossDesk-$version-Setup-x64.exe"
 $stagedInstaller = Join-Path $distribution ('.pending-' + [guid]::NewGuid().ToString('N') + '.tmp')
 Push-Location $source
 try {
-    & $xmake f -p windows -a x64 -m release --CROSSDESK_PORTABLE=false --USE_CUDA=false --CROSSDESK_BUILD_DESKTOP=true --CROSSDESK_BUILD_CLI=false "--CROSSDESK_VERSION=$version" "--CROSSDESK_PE_HOST=$hostName" "--CROSSDESK_PE_PORT=$port" "--CROSSDESK_PE_ROOT_CA=$certificate" -y
+    # 中间产物放到项目外：源码下不再出现 build 目录，缓存仍可复用。
+    # 想改位置就设 CROSSDESK_PE_BUILDDIR。
+    $buildDir = if ($env:CROSSDESK_PE_BUILDDIR) { $env:CROSSDESK_PE_BUILDDIR } else { Join-Path $env:LOCALAPPDATA 'crossdesk-pe-buildcache\windows' }
+    New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+    & $xmake f -p windows -a x64 -m release "--builddir=$buildDir" --CROSSDESK_PORTABLE=false --USE_CUDA=false --CROSSDESK_BUILD_DESKTOP=true --CROSSDESK_BUILD_CLI=false "--CROSSDESK_VERSION=$version" "--CROSSDESK_PE_HOST=$hostName" "--CROSSDESK_PE_PORT=$port" "--CROSSDESK_PE_ROOT_CA=$certificate" -y
     if ($LASTEXITCODE) { throw "xmake configuration failed ($LASTEXITCODE)." }
     & $xmake b -y crossdesk
     if ($LASTEXITCODE) { throw "CrossDesk build failed ($LASTEXITCODE)." }
-    $payload = Join-Path $source 'build\windows\x64\release'
+    $payload = Join-Path $buildDir 'windows\x64\release'
     & $nsis /INPUTCHARSET UTF8 /V2 "/DVERSION=$version" "/DNUMERIC=$numeric" "/DOUTPUT=$stagedInstaller" "/DPAYLOAD=$payload" "/DLICENSE_FILE=$(Join-Path $source 'LICENSE')" (Join-Path $PSScriptRoot 'pe-installer.nsi')
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $stagedInstaller -PathType Leaf)) { throw 'NSIS packaging failed.' }
     Move-Item -LiteralPath $stagedInstaller -Destination $installer -Force
