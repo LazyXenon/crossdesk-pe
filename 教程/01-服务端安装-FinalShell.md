@@ -2,7 +2,7 @@
 
 目标：在 Ubuntu 服务器上把 CrossDesk 信令 + TURN 跑起来，并拿到根证书。
 
-全文使用示例地址。执行前，把 `203.0.113.10`、`10.0.0.5` 和 `crossdesk.example.com` 分别换成实际公网 IP、内网 IP 和域名。
+全文使用示例地址。执行前，把 `1.2.3.4`、`10.0.0.5` 和 `crossdesk.example.com` 分别换成实际公网 IP、内网 IP 和域名。
 
 ---
 
@@ -14,7 +14,7 @@
 | 项 | 填什么 |
 | --- | --- |
 | 名称 | 随便写，如 `crossdesk` |
-| 主机 | 你的公网 IP（例：`203.0.113.10`） |
+| 主机 | 你的公网 IP（例：`1.2.3.4`） |
 | 端口 | `22` |
 | 认证方法 | 密码 或 私钥 |
 | 用户名 | `root`（只有普通账号就填那个账号，后面命令加 `sudo`） |
@@ -109,8 +109,8 @@ vi .env
 `.env` 必改项（其余保持默认）：
 
 ```ini
-EXTERNAL_IP=203.0.113.10                     # 公网 IP：客户端要填它，证书也按它签发
-INTERNAL_IP=10.0.0.5                    # 网卡地址（ip -br -4 address 可查）
+EXTERNAL_IP=1.2.3.4                     # 公网IP（示例，换成你的）：用于证书的 IP 备用地址，改完需重启容器
+INTERNAL_IP=10.0.0.5                    # 内网网卡地址（示例）：ip -br -4 address 查，不是公网 IP
 CROSSDESK_SERVER_PORT=9099
 CROSSDESK_IMAGE=crossdesk/crossdesk-server:v1.1.48
 COTURN_AUTH_SECRET=<第一次 openssl 的输出>
@@ -217,7 +217,7 @@ docker compose ps
 openssl x509 -in /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt -noout -ext subjectAltName
 ```
 
-只看到 `IP Address:203.0.113.10` 就继续第 2 步。已经看到 `DNS:crossdesk.example.com` 就先跳到第 5 步验证。若提示文件找不到，先核对部署时是否改了 `.env` 里的 `CROSSDESK_DATA_DIR`。
+只看到 `IP Address:1.2.3.4` 就继续第 2 步。已经看到 `DNS:crossdesk.example.com` 就先跳到第 5 步验证。若提示文件找不到，先核对部署时是否改了 `.env` 里的 `CROSSDESK_DATA_DIR`。
 
 ### 2. 备份旧证书，在独立目录做新证书
 
@@ -262,7 +262,7 @@ openssl req -new -newkey rsa:2048 -noenc -keyout server.key -out server.csr -sub
 
 ```bash
 # 写入证书用途和两个允许的地址。最后的 > server.ext 表示保存到文件
-printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:crossdesk.example.com,IP:203.0.113.10' > server.ext
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:crossdesk.example.com,IP:1.2.3.4' > server.ext
 ```
 
 ```bash
@@ -277,7 +277,7 @@ openssl verify -CAfile root.crt -purpose sslserver -verify_hostname crossdesk.ex
 
 ```bash
 # 检查旧的公网 IP 也能匹配同一张证书
-openssl verify -CAfile root.crt -purpose sslserver -verify_ip 203.0.113.10 server.crt
+openssl verify -CAfile root.crt -purpose sslserver -verify_ip 1.2.3.4 server.crt
 ```
 
 **两条都显示 `server.crt: OK` 才继续。** 这一阶段还没有替换正在运行的服务器证书。
@@ -346,7 +346,7 @@ tail -n 40 "/var/log/crossdesk/crossdesk-server_$(date +%F).log"
 如果服务器本机验证成功，但 Windows 还是连不上，回到 Windows PowerShell 执行以下命令。若本机查不到而公共 DNS 查得到，检查本机 DNS 缓存或所用 DNS。
 
 ```powershell
-# 查 Windows 当前用的 DNS，应该返回 203.0.113.10
+# 查 Windows 当前用的 DNS，应该返回 1.2.3.4
 Resolve-DnsName crossdesk.example.com -Type A
 ```
 
@@ -374,7 +374,7 @@ cp -a "$CERT_WORK/original/api.crossdesk.cn_bundle.crt" "$CERT_WORK/original/api
 docker compose -f /opt/crossdesk/compose.yaml restart crossdesk-server coturn
 ```
 
-回退后客户端继续用旧根证书，地址填 `203.0.113.10`。
+回退后客户端继续用旧根证书，地址填 `1.2.3.4`。
 
 ---
 
@@ -382,7 +382,7 @@ docker compose -f /opt/crossdesk/compose.yaml restart crossdesk-server coturn
 
 ```bash
 # 用证书校验 TLS，把公网 IP 映射到本机回环，请求 /stats
-curl --cacert /var/lib/crossdesk/certs/api.crossdesk.cn_root.crt --connect-to "203.0.113.10:9099:127.0.0.1:9099" "https://203.0.113.10:9099/stats"
+curl --cacert /var/lib/crossdesk/certs/api.crossdesk.cn_root.crt --connect-to "1.2.3.4:9099:127.0.0.1:9099" "https://1.2.3.4:9099/stats"
 ```
 
 返回 JSON 里有 `online_device_count` 字段 = 服务活着。

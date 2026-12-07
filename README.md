@@ -1,6 +1,36 @@
 # CrossDesk PE
 
-这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.8pe`。项目提供 Windows x64 安装程序和 Android arm64 客户端，使用同一份信令服务器配置。
+这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.8pe`。项目提供 Windows x64 安装程序和 Android arm64 客户端，两份产物读同一张配置表、连同一台信令服务器。
+
+## 上手顺序
+
+先部署服务端拿到根证书，再填客户端配置，最后一次性产出 EXE 和 APK。
+
+1. [01 服务端安装](教程/01-服务端安装-FinalShell.md)：按你的服务器填写 `.env` 并启动信令与 TURN；文中公网 IP 一律写作示例值 `1.2.3.4`，请替换成自己的公网 IP。
+2. [02 客户端编译](教程/02-客户端编译.md)：把根证书原件放进 `源码/证书/`，填好 `服务器配置.json`；先跑一次检查看缺什么，按文档补齐 Windows 与 WSL/Android 环境，再双击 `源码/一键编译.cmd`。
+
+产物在 `dist/`：
+
+- `CrossDesk-<版本>-Setup-x64.exe`
+- `CrossDesk-<版本>-arm64.apk`
+
+README 不预置真实域名、服务器地址或证书，请按你自己的部署填写。
+
+## 界面截图
+
+以下三张取自 CrossDesk 上游文档的中文界面示例，使用演示数据。来源见 [上游截图目录](https://github.com/kunkundi/crossdesk/tree/024b87d3decd72512bee46dec402dda8b10cbbce/docs/images)。
+
+### 桌面主界面
+
+![CrossDesk 桌面主界面](docs/images/desktop-main-zh.png)
+
+### 网络与自托管设置
+
+![CrossDesk 网络与自托管设置](docs/images/desktop-settings-network-zh.png)
+
+### 文件传输
+
+![CrossDesk 文件传输](docs/images/desktop-files-zh.png)
 
 ## 上游与授权
 
@@ -8,10 +38,4 @@
 - MiniRTC [kunkundi/minirtc](https://github.com/kunkundi/minirtc)，LGPL-3.0-only。上述 CrossDesk 参考提交记录的 MiniRTC 指针为 [`52491b36`](https://github.com/kunkundi/minirtc/commit/52491b3677a87e548585c9d7a61ad03e9392ca44)。此树包含本地 TLS 信任配置修改。
 - 著作权归各原作者。保留 [CrossDesk 许可证](源码/LICENSE)、MiniRTC 许可及随各依赖提供的告知文件。发布二进制时，应同时公开该二进制对应的完整源码、实际修改与构建方法。
 
-## 编译与维护
-
-1. 按 [02 Windows 编译](教程/02-客户端编译-Windows.md) 和 [03 Android 编译](教程/03-安卓编译.md) 手动准备依赖。
-2. 按 [01 服务端安装](教程/01-服务端安装-FinalShell.md) 把服务端导出的公开根证书原件放进 `源码/证书/`，再把 [配置示例](服务器配置.example.json) 复制为 `服务器配置.json` 并填写自己的服务器信息。
-3. 双击 [一键编译.cmd](源码/一键编译.cmd)。两端构建成功后在 `dist/` 取得 Windows EXE 和签名 APK。
-
-公开仓库保留源码、许可证和公开根证书。签名文件、服务器私钥、设备身份、本机日志、构建缓存及安装产物应留在项目外或本地忽略目录。只发成品时可以使用 GitHub Releases。
+公开仓库不包含实际部署使用的根证书、服务器配置或安装包。签名文件、服务器私钥、设备身份和日志都排除在外；请用你自己的服务器配置和公开根证书在本地构建。
