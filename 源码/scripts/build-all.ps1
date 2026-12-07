@@ -207,7 +207,7 @@ function Publish-Artifact([string]$name) {
 if (!$SkipExe) {
     Write-Host '编译 Windows 安装包 ...'
     $global:LASTEXITCODE = 0
-    & $builder -OutputDirectory $stage
+    & $builder -OutputDirectory $stage -VerifyServerTls
     if ($LASTEXITCODE -or !(Publish-Artifact $exeName)) {
         $failed += 'Windows 安装包'
         Write-Host '  Windows 安装包编译失败，见上方输出。' -ForegroundColor Red

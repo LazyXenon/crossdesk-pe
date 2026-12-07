@@ -1,4 +1,4 @@
-set_project("minirtc")
+﻿set_project("minirtc")
 set_version("0.0.1")
 set_license("LGPL-3.0-only")
 
@@ -234,7 +234,7 @@ target("ws")
     add_includedirs("src/ws", {public = true})
     if is_plat("windows") then
         set_values("crossdesk.root_ca_path", get_config("CROSSDESK_PE_ROOT_CA") or
-            path.join(os.scriptdir(), "src/ws/api.crossdesk.cn_root.crt"))
+            path.join(os.projectdir(), "证书/api.crossdesk.cn_root.crt"))
         after_load(function(target)
             target:add("includedirs", path.join(target:autogendir(), "root_ca"))
         end)

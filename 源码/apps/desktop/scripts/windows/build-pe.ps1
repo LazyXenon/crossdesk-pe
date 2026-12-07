@@ -1,4 +1,4 @@
-﻿param([switch]$Check, [string]$OutputDirectory)
+﻿param([switch]$Check, [string]$OutputDirectory, [switch]$VerifyServerTls)
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $project = Split-Path $source
@@ -29,6 +29,23 @@ try {
     Write-Host "Server: ${hostName}:$port   Version: $version"
     Write-Host "Root CA: $($root.Subject)   Thumbprint: $($root.Thumbprint)"
 } finally { $root.Dispose() }
+if ($VerifyServerTls) {
+    $openssl = Get-Command openssl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$openssl) { throw 'Add OpenSSL to PATH to use -VerifyServerTls.' }
+    $identityArgs = if ($hostName -match '^(\d{1,3}\.){3}\d{1,3}$') {
+        @('-verify_ip', $hostName)
+    } else { @('-servername', $hostName, '-verify_hostname', $hostName) }
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $tlsResult = '' | & $openssl.Source s_client -brief -connect "${hostName}:$port" -verify_return_error -CAfile $certificate @identityArgs 2>&1
+        $tlsExit = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previousPreference }
+    if ($tlsExit -ne 0) {
+        throw "Server TLS check failed. Confirm the server address and use the root CA that signed the live chain.`n$($tlsResult -join "`n")"
+    }
+    Write-Host 'Server TLS chain and identity verified against the configured root CA.'
+}
 if ($Check) { return }
 
 $xmake = Get-Command xmake.exe -ErrorAction SilentlyContinue
