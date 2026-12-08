@@ -1,4 +1,4 @@
-﻿# 01 服务端安装（FinalShell 面板版 + 终端版）
+# 01 服务端安装（FinalShell 面板版 + 终端版）
 
 目标：从一台**已经能 SSH 登录的 Linux 云服务器**开始，把它变成 CrossDesk 的信令服务器。
 
@@ -62,6 +62,8 @@ apt update && apt install -y ca-certificates curl gnupg
 
 **② 加 Docker 官方 GPG 密钥（走腾讯云镜像，国内不卡）**
 
+> 本节 apt 源命令按 Ubuntu 写。如果你装的是 Debian，把下面两处 `/ubuntu/` 都替换为 `/debian/`（密钥地址和软件源地址各一处）。
+
 ```
 install -m 0755 -d /etc/apt/keyrings && curl -fsSL https://mirrors.cloud.tencent.com/docker-ce/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && chmod a+r /etc/apt/keyrings/docker.gpg
 ```
@@ -90,7 +92,7 @@ docker --version && docker compose version
 
 ## 第 3 步：拿到 compose.yaml 和 .env
 
-这两个文件不用自己写。上游 `crossdesk-server` 的 **v1.1.48** 发布包里有现成的，两种拿法。
+这两个文件不用自己写。上游 `crossdesk-server` 的 **v1.1.48** 发布包里有现成的，两种拿法。本篇主线建议用来源 A（上游原包）；来源 B 仅用于你要从 PE 源码目录自己构建服务端时。
 
 ### 来源 A：上游发布页（最贴近官方）
 
@@ -117,27 +119,22 @@ crossdesk-update.py     ← 自动更新器
 源码/server/.env.example
 ```
 
-内容与上游一致（仅换行符不同），用哪个都行。
+`env.example` 与 `.env.example` 的变量模板一致，但两份 `compose.yaml` 并不相同：上游 zip 的 compose 使用已发布镜像；PE 仓库的 compose 带 PE 项目的构建上下文、证书 healthcheck 和自动更新挂载。因此第一次部署建议整套使用**来源 A 的 compose.yaml + env.example**；不要把 PE 仓库里的 `compose.yaml` 单独拿出来传。若坚持用来源 B，必须上传完整的 `源码/server/` 目录（含 `docker/` 等构建文件），不能只传两个 YAML/env 文件。
 
-### 3.1 官方安装器 `install-linux.py`（可选，本篇不走这条）
+### 3.1 官方安装器 `install-linux.py`（可选）
 
-上游包还带了一个官方自动更新安装器，和基础 Compose 部署是两条不同路线：
+本篇主线使用 Docker Compose。上游还提供一个自动更新安装器，分 `compose` 与 `systemd` 两种模式；它会安装 systemd 的自动更新 worker。其 `compose` 模式要求完整的发布包内容都放在 `--deployment` 指定目录，并且证书已先放到部署目录所配置的数据目录下。不要仅上传一个 `install-linux.py` 就运行。
 
-| 模式 | 用途 | 本篇是否采用 |
-| --- | --- | --- |
-| `compose` | 启动 Compose 服务，并安装 systemd 自动更新 worker | 否，先按本篇手动 Compose 部署 |
-| `systemd` | 将完整 Linux 原生发布包装为 systemd 服务，不用 Docker | 否 |
-
-它需要在独立目录中配好 `.env` 和证书后再运行；传入 `--deployment` 的目录还必须含 `crossdesk-compose.zip` 解压内容。不是把 `install-linux.py` 单独上传到 `/opt/crossdesk` 后就能运行。首次部署以本篇第 4–8 步为准。
+第一次部署先按本篇主线跑通服务。确认 compose 两个容器稳定后，再按上游包自带的 README/安装器帮助配置自动更新。
 
 ## 第 4 步：上传到 /opt/crossdesk
 
 1. 底部点 **「文件」** 标签（下图 ①）；
 2. 路径栏输入 `/opt/crossdesk` 回车（下图 ②）——目录不存在就先在上面那层新建 `crossdesk`；
-3. 点右上角 **上传** 图标（下图 ④），把 `compose.yaml` 和配置模板传上去：
-   - 来源 A（上游 zip）：上传 `env.example`（文件名没有前导点）；
-   - 来源 B（本项目仓库）：上传 `.env.example`（文件名有前导点）。
-4. 传完在列表里确认这两个文件都有、大小不为 0。此时还是模板，还没生成真正生效的 `.env`。
+3. 点右上角 **上传** 图标（下图 ④），按来源上传文件：
+   - **推荐来源 A（上游 zip）**：上传 `compose.yaml` 和 `env.example`；
+   - 来源 B：请上传本项目 `源码/server/` 的**整个文件夹**，含 `docker/`、`compose.yaml`、`.env.example` 等构建文件，不能只挑两个文件。
+4. 传完在列表里确认文件齐全、大小不为 0。此时还是模板，还没生成真正生效的 `.env`。
 
 ![文件面板与路径](images/fs-02-filepanel.png)
 
@@ -149,13 +146,13 @@ crossdesk-update.py     ← 自动更新器
 
 上游 zip 解压出来叫 `env.example`；本项目仓库那份叫 `.env.example`。真正生效的配置统一叫 `.env`。
 
-- 你上传的是上游 zip：
+- 推荐来源 A（上游 zip）：
 
 ```
 cd /opt/crossdesk && cp env.example .env && chmod 600 .env
 ```
 
-- 你上传的是本项目仓库：
+- 来源 B（已上传完整的 `源码/server/` 目录）：
 
 ```
 cd /opt/crossdesk && cp .env.example .env && chmod 600 .env
@@ -183,28 +180,13 @@ COTURN_STATELESS_NONCE_SECRET=<第二串>
 
 > 注意：模板里的例子只是样例值，不要整段追加到文件末尾；要在原有同名行上替换。`.env` 中每个变量只能保留一行。
 >
-> **重要：上游 `env.example` 里只有 `EXTERNAL_IP`，并没有 `INTERNAL_IP`、`MIN_PORT`、`MAX_PORT`、`COTURN_STATELESS_NONCE_SECRET`。** 如你用上游模板，按下面来源 A 补齐；用本项目 PE 仓库模板则按来源 B 核对。
+> **两份 env 模板已核对变量列表：** 上游 `env.example` 与 PE `.env.example` 都包含 `EXTERNAL_IP`、`INTERNAL_IP`、`MIN_PORT`、`MAX_PORT` 和 `COTURN_STATELESS_NONCE_SECRET`。新手使用来源 A 时按模板原行替换值即可；不要再按旧版说明重复添加这些变量。
 
-**内网 IP 怎么查**：命令输入条执行 `ip -br -4 address`，看 `eth0` 那行 `10.1.0.17/22`，只填斜杠前部分。
+**内网 IP 怎么查**：命令输入条执行 `ip -br -4 address`，看公网网卡那行地址（例如 `eth0 10.1.0.17/22`），只填斜杠前部分。不要选 `lo`、`docker0`、`br-...`、`veth...` 等本机/容器虚拟接口。云主机通常用 `10.x`、`172.16–31.x` 或 `192.168.x` 作为内网地址；把它填到 `INTERNAL_IP`，公网 IP 单独填到 `EXTERNAL_IP`。
 
-**两个密钥怎么生成**：执行 `openssl rand -hex 32`，跑两次，两次结果分别填进去。上游模板里没有 `COTURN_STATELESS_NONCE_SECRET`，自托管 PE 用的 compose 需要它，所以来源 A 还要补一行。
+**两个密钥怎么生成**：执行 `openssl rand -hex 32`，跑两次，两次结果分别填进模板已有的 `COTURN_AUTH_SECRET` 和 `COTURN_STATELESS_NONCE_SECRET` 行。两份模板都已包含所有必需变量，不要重复添加同名行。
 
-**来源 A（上游模板）额外补齐**：模板缺这些行时，在文件末尾添加一次；先用命令查重：
-
-```
-grep -E '^(INTERNAL_IP|MIN_PORT|MAX_PORT|COTURN_STATELESS_NONCE_SECRET)=' /opt/crossdesk/.env
-```
-
-如果没有这些变量，就在 FinalShell 内置编辑器末尾新增：
-
-```ini
-INTERNAL_IP=10.1.0.17
-MIN_PORT=50000
-MAX_PORT=60000
-COTURN_STATELESS_NONCE_SECRET=<第二串>
-```
-
-**来源 B（本项目 PE 模板）**：这些变量已在模板中，逐行替换原有值，不要重复追加。
+上游模板中的 `EXTERNAL_IP=203.0.113.10` 是文档专用示例地址，必须换成你自己的公网 IP；`INTERNAL_IP=10.0.0.5` 也是示例地址，必须换成 `ip -br -4 address` 查到的真实网卡 IP。
 
 > 为什么 `INTERNAL_IP` 不能填公网 IP：coturn 用它做 `--listening-ip`，绑不上网卡就会一直重启（这次踩过，现象是 3478 端口连不上）。
 
@@ -226,22 +208,43 @@ COTURN_STATELESS_NONCE_SECRET=<第二串>
 ```bash
 mkdir -p /var/lib/crossdesk/certs && cd /var/lib/crossdesk/certs
 
+# 把 YOUR_DOMAIN 换成客户端实际连接的域名；若客户端用 IP 连接，把 IP.1 换成服务器公网 IP
+YOUR_DOMAIN=crossdesk.example.com
+
 # 1) 私有根证书（10 年）
 openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
   -keyout ca.key -out api.crossdesk.cn_root.crt \
-  -subj "/CN=CrossDesk Root CA/O=CrossDesk"
+  -subj "/CN=CrossDesk Root CA/O=CrossDesk" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
 
-# 2) 服务器私钥 + CSR（CN 写你的域名或公网 IP）
+# 2) 服务器私钥 + CSR
 openssl req -newkey rsa:2048 -nodes -keyout api.crossdesk.cn.key \
-  -out server.csr -subj "/CN=example.com"
+  -out server.csr -subj "/CN=$YOUR_DOMAIN"
 
-# 3) 用根证书签发服务器证书（1 年）
+# 3) 写 SAN 扩展；TLS 现在按 SAN 校验主机名，只有 CN 不够
+cat > server.ext <<EOF
+[server_cert]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=@alt_names
+[alt_names]
+DNS.1=$YOUR_DOMAIN
+IP.1=1.2.3.4
+EOF
+
+# 4) 用根证书签发服务器证书（1 年，含 SAN）
 openssl x509 -req -in server.csr -CA api.crossdesk.cn_root.crt -CAkey ca.key \
-  -CAcreateserial -out server.crt -days 365 -sha256
+  -CAcreateserial -out server.crt -days 365 -sha256 \
+  -extfile server.ext -extensions server_cert
 
-# 4) 拼成服务端要的 bundle（服务器证书 + 根证书）
+# 5) 拼成服务端要的 bundle（服务器证书 + 根证书）
 cat server.crt api.crossdesk.cn_root.crt > api.crossdesk.cn_bundle.crt
 chmod 600 api.crossdesk.cn.key ca.key
+
+# 6) 确认 SAN 与有效期
+openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName
 ```
 
 生成出来的 **`api.crossdesk.cn_root.crt` 要放进客户端**（Windows 和安卓编译时都要用它），见 [02 客户端编译](02-客户端编译.md)。
@@ -309,7 +312,7 @@ docker inspect crossdesk_coturn --format "{{.State.Status}} {{.RestartCount}}"
 | TCP | 9099 | 信令（必须） |
 | TCP + UDP | 3478 | STUN / TURN（必须） |
 | UDP | 50000-60000 | 中继媒体（必须，和 `.env` 的 `MIN_PORT`/`MAX_PORT` 一致） |
-### 8.4 证书对系统时钟的要求
+### 8.4 证书域名、有效期与客户端信任
 
 本项目的 compose healthcheck 只检查两个文件存在且非空；它**不会验证证书域名、有效期、是否由客户端信任**。为了让客户端和 WebSocket TLS 正常工作，还要在设备上逐项核对：
 
@@ -330,7 +333,7 @@ openssl x509 -in /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt -noout -su
 
 # 下半部分：终端命令版
 
-同样的流程，纯命令。已装 Docker 的可以从第 3 节开始。
+同样的流程，纯命令。已装 Docker 的可以从第 2 节开始。
 
 ## 1. 装 Docker（Ubuntu / Debian）
 
@@ -355,10 +358,21 @@ docker --version && docker compose version
 
 ## 2. 建目录、放文件
 
+推荐来源 A（上游 zip）：
+
 ```bash
 mkdir -p /opt/crossdesk && cd /opt/crossdesk
-# 把 compose.yaml 与 .env.example 传进来（scp 或 FinalShell 上传）
-ls -l compose.yaml .env.example
+# 把上游 zip 里的 compose.yaml 与 env.example 上传到此目录
+ls -l compose.yaml env.example
+cp env.example .env && chmod 600 .env
+```
+
+来源 B（完整 PE 源码目录）：
+
+```bash
+mkdir -p /opt/crossdesk && cd /opt/crossdesk
+# 上传源码/server/整个目录内容，必须含 compose.yaml、.env.example 和 docker/
+ls -l compose.yaml .env.example docker/
 cp .env.example .env && chmod 600 .env
 ```
 
@@ -392,15 +406,30 @@ COTURN_REALM=example.com
 
 ```bash
 mkdir -p /var/lib/crossdesk/certs && cd /var/lib/crossdesk/certs
+YOUR_DOMAIN=crossdesk.example.com
 openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
   -keyout ca.key -out api.crossdesk.cn_root.crt \
-  -subj "/CN=CrossDesk Root CA/O=CrossDesk"
+  -subj "/CN=CrossDesk Root CA/O=CrossDesk" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
 openssl req -newkey rsa:2048 -nodes -keyout api.crossdesk.cn.key \
-  -out server.csr -subj "/CN=example.com"
+  -out server.csr -subj "/CN=$YOUR_DOMAIN"
+cat > server.ext <<EOF
+[server_cert]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=@alt_names
+[alt_names]
+DNS.1=$YOUR_DOMAIN
+IP.1=1.2.3.4
+EOF
 openssl x509 -req -in server.csr -CA api.crossdesk.cn_root.crt -CAkey ca.key \
-  -CAcreateserial -out server.crt -days 365 -sha256
+  -CAcreateserial -out server.crt -days 365 -sha256 \
+  -extfile server.ext -extensions server_cert
 cat server.crt api.crossdesk.cn_root.crt > api.crossdesk.cn_bundle.crt
 chmod 600 api.crossdesk.cn.key ca.key
+openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName
 ls -l
 ```
 
@@ -464,7 +493,7 @@ tail -50 /var/log/crossdesk/coturn/turn.log
 
 ## 附：这套步骤的实测记录
 
-我按本文档在**一台全新的 Ubuntu 机器**上从零跑了一遍（不是你现在这台在跑的服务器，避免影响线上），全程只用了本文档里的命令：
+我按本文档在**另一台全新的 Ubuntu 24.04 机器**上从零跑了一遍（不是你当前这台生产服务器），下载并解压上游 v1.1.48 `crossdesk-compose.zip`，使用独立数据目录、独立端口和临时测试证书，避免碰生产服务：
 
 ```
 1 拉 compose.zip 解压 → compose.yaml / compose.update.yaml / env.example / install-linux.py / crossdesk-update.py
