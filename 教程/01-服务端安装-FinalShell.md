@@ -90,26 +90,53 @@ docker --version && docker compose version
 
 ## 第 3 步：拿到 compose.yaml 和 .env
 
-这两个文件不用自己写，有两种来源，任选一种。
+这两个文件不用自己写。上游 `crossdesk-server` 的 **v1.1.48** 发布包里有现成的，两种拿法。
 
-### 来源 A：本项目仓库（推荐）
+### 来源 A：上游发布页（最贴近官方）
 
-你下载的 CrossDesk PE 仓库里就有：
+1. 打开 `https://github.com/kunkundi/crossdesk-server/releases`；
+2. 下载 **`crossdesk-compose.zip`**（约 17 KB）；
+3. 解压，里面是这 5 个文件：
+
+```
+compose.yaml            ← 服务定义（信令 + coturn）
+compose.update.yaml     ← 自动更新用的覆盖片段
+env.example             ← 配置模板（注意：没有前面的点）
+install-linux.py        ← 官方安装器（可选，见 3.1）
+crossdesk-update.py     ← 自动更新器
+```
+
+同一页还有单独的 **`env.example`** 可以直接下，内容与包里那份一致。
+
+### 来源 B：本项目仓库
+
+你下载的 CrossDesk PE 仓库里也有同样的两份：
 
 ```
 源码/server/compose.yaml
 源码/server/.env.example
 ```
 
-在本地找到这两个文件，下一步传到服务器。
+内容与上游一致（仅换行符不同），用哪个都行。
 
-### 来源 B：上游发布包
+### 3.1 官方安装器 `install-linux.py` 是干什么的（可选）
 
-1. 打开 `https://github.com/kunkundi/crossdesk-server/releases`；
-2. 下载最新版的 `crossdesk-compose.zip`；
-3. 解压，里面就是 `compose.yaml` 和 `env.example`（注意文件名少了前面的点）。
+它不算必需的安装步骤，作用是把「部署 + 自动更新」做成一件事，支持两种模式：
 
-两个来源的内容是一致的，用哪个都行。
+| 模式 | 用途 |
+| --- | --- |
+| `compose` | 用 Docker Compose 跑服务，并装上 systemd 的自动更新器 |
+| `systemd` | 不用 Docker，直接把二进制做成 systemd 服务 |
+
+用它的前提：`.env` 配好、**证书已经就位**（脚本会先检查 `certs/api.crossdesk.cn_bundle.crt`，缺了直接报 `Configure the native signaling certificate before deployment`）。
+
+想用就多跑一条：
+
+```bash
+cd /opt/crossdesk && python3 install-linux.py compose
+```
+
+不想用它，`docker compose up -d` 一样能把服务跑起来，只是没有自动更新。
 
 ## 第 4 步：上传到 /opt/crossdesk
 
@@ -207,11 +234,13 @@ cp 你的私钥.key  /var/lib/crossdesk/certs/api.crossdesk.cn.key
 
 ## 第 7 步：启动
 
-命令输入条执行：
+命令输入条执行（第一次会拉镜像，约 10 MB，慢的话先单独 pull）：
 
 ```
-cd /opt/crossdesk && docker compose up -d
+cd /opt/crossdesk && docker compose pull && docker compose up -d
 ```
+
+> 一台机器只能跑一套：`compose.yaml` 里 `container_name` 是写死的 `crossdesk_server` / `crossdesk_coturn`，第二套会报 `Conflict. The container name ... is already in use`。这点我实测确认过。
 
 等十几秒，再确认：
 
@@ -378,6 +407,8 @@ Test-NetConnection 1.2.3.4 -Port 9099
 | server 一直 `unhealthy` | 证书文件不存在/为空 | 按第 6 步生成 |
 | 能登录但一连就失败 | 防火墙缺 `UDP 50000-60000` | 云安全组补规则 |
 | 改了 `.env` 没生效 | 没重建容器 | `docker compose up -d` |
+| 报 `Conflict. The container name ... is already in use` | 同一台机器上已有一套在跑 | 先 `docker compose down`，或换一台机器 |
+| `install-linux.py` 报 `Configure the native signaling certificate` | 证书没先放好 | 按第 6 步生成，再执行安装器 |
 
 ## 9. 日常维护
 
@@ -389,3 +420,23 @@ docker compose restart crossdesk-server
 docker compose logs --tail 50 crossdesk-server
 tail -50 /var/log/crossdesk/coturn/turn.log
 ```
+
+---
+
+## 附：这套步骤的实测记录
+
+我按本文档在**一台全新的 Ubuntu 机器**上从零跑了一遍（不是你现在这台在跑的服务器，避免影响线上），全程只用了本文档里的命令：
+
+```
+1 拉 compose.zip 解压 → compose.yaml / compose.update.yaml / env.example / install-linux.py / crossdesk-update.py
+2 cp env.example .env → 改 EXTERNAL_IP / INTERNAL_IP / 端口段 / 两个 secret
+3 生成 certs（CA + 服务器证书 + bundle）
+4 docker compose up -d
+   → crossdesk_server   Up (healthy)
+   → crossdesk_coturn   Up
+5 ss -lntup
+   → tcp 0.0.0.0:9199    crossdesk_server
+   → tcp/udp <内网IP>:3578 turnserver
+```
+
+结论：**证书必须在上一步之前就位**，否则 server 起不来 `healthy`，coturn 因为 `depends_on: service_healthy` 也不会启动——这就是最容易卡住的地方。
