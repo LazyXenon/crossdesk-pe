@@ -1,79 +1,141 @@
-# 01 服务端安装（FinalShell 面板版）
+# 01 服务端安装（FinalShell 面板版 + 终端版）
 
-目标：在一台 Linux 云服务器上把 CrossDesk 服务端跑起来，让客户端能登录。
+目标：从一台**已经能 SSH 登录的 Linux 云服务器**开始，把它变成 CrossDesk 的信令服务器。
 
-**上半部分全是 FinalShell 里的点击操作**，不需要背命令；**下半部分是同一套流程的命令版**，排障或批量部署时用。
+**上半部分全在 FinalShell 里点**，不需要背命令；**下半部分是同一套流程的命令版**，排障或批量部署用。
 
-> 文中服务器 IP 写作 `1.2.3.4`，主机名写作 `server`，域名写作 `example.com`，截图里的真实信息已打码替换。照着自己填即可。
+> 服务器 IP 写作 `1.2.3.4`，主机名写作 `server`，域名写作 `example.com`；截图里的真实信息已打码。
 
-## 做完的样子
+## 你会得到什么
 
-终端里执行最后一条检查，应该看到两个容器都 `Up`：
-
+```bash
+docker compose ps
+# crossdesk_server   Up (healthy)
+# crossdesk_coturn   Up
 ```
-crossdesk_server   Up (healthy)
-crossdesk_coturn   Up
-```
+
+客户端登录、设备上线、互连（直连或中继）都靠这两个容器。
+
+## 开始前准备
+
+| 东西 | 说明 |
+| --- | --- |
+| 一台 Linux 服务器 | Ubuntu 20.04/22.04/24.04 或 Debian 11/12，能 SSH |
+| root 密码 | 后面全部用 root 操作 |
+| 公网 IP | 下文用 `1.2.3.4` 代表 |
+| 一个域名（可选） | 想用域名连就加 A 记录，不想也行，用 IP |
 
 ---
 
 # 上半部分：FinalShell 面板操作
 
-## 第 1 步：新建一个 SSH 连接
+## 第 1 步：连上服务器
 
-1. 打开 FinalShell，左侧「连接管理器」里点 **新建**（文件夹图标旁边的 `+`）；
-2. 选 **SSH 连接**，按下表填：
+1. FinalShell →「连接管理器」→ 新建 → **SSH 连接**；
+2. 填：名称自取、主机 `1.2.3.4`、端口 `22`、认证方法「密码」、用户名 `root`、密码你的密码；
+3. 双击连接，首次弹指纹选「接受并保存」。
 
-| 字段 | 填什么 |
-| --- | --- |
-| 名称 | 随便，比如 `crossdesk-server` |
-| 主机 | `1.2.3.4`（你的公网 IP） |
-| 端口 | `22` |
-| 认证方法 | 密码 |
-| 用户名 | `root` |
-| 密码 | 你的 root 密码 |
-
-3. 点「确定」保存，双击这条连接开始连接；
-4. 首次会弹指纹确认，点「接受并保存」。
-
-连上后就是下面这个界面：
+连上后就是下面这个界面，四个区域后面都要用到：
 
 ![FinalShell 主界面](images/fs-01-overview.png)
 
-四个区域记一下，后面每一步都在这上面操作：
-
 | 标号 | 区域 | 用途 |
 | --- | --- | --- |
-| ① | 连接标签 | 一个标签就是一个会话，可同时连多台 |
-| ② | 终端区 | 敲命令、看输出 |
-| ③ | 底部文件面板 | 浏览服务器文件、上传下载、打开编辑器 |
-| ④ | 命令输入条 | 一次执行一条命令的回车框（等同在终端里敲） |
+| ① | 连接标签 | 一个标签一个会话 |
+| ② | 终端区 | 看命令输出、报错 |
+| ③ | 文件面板 | 浏览/上传文件、打开编辑器 |
+| ④ | 命令输入条 | 敲一条命令回车执行 |
 
-## 第 2 步：在文件面板里进入 `/opt/crossdesk`
+> 命令长的时候可以直接粘贴到 ④，比在终端里手打稳。
 
-1. 点底部 **「文件」** 标签（图下 ①）；
-2. 上方路径栏直接输入 `/opt/crossdesk` 回车（图下 ②）；
-3. 列表里能看到 `.env`、`compose.yaml` 就对了（图下 ③）。
+## 第 2 步：装 Docker
+
+CrossDesk 服务端是 Docker 部署，**先装 Docker 和 compose 插件**。
+
+在命令输入条（④）里**逐段**执行，不要一次全粘（每段输出较长）。
+
+**① 装基础依赖**
+
+```
+apt update && apt install -y ca-certificates curl gnupg
+```
+
+**② 加 Docker 官方 GPG 密钥（走腾讯云镜像，国内不卡）**
+
+```
+install -m 0755 -d /etc/apt/keyrings && curl -fsSL https://mirrors.cloud.tencent.com/docker-ce/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && chmod a+r /etc/apt/keyrings/docker.gpg
+```
+
+**③ 写软件源（自动识别架构和系统代号）**
+
+```
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://mirrors.cloud.tencent.com/docker-ce/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+```
+
+**④ 安装 Docker + compose 插件**
+
+```
+apt update && apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+**⑤ 确认装好了**
+
+```
+docker --version && docker compose version
+```
+
+看到类似 `Docker version 27.x` 和 `Docker Compose version v2.x` 就成了。
+
+> 如果 ②③ 拉不下来（少数机房屏蔽腾讯云），把两条里的 `mirrors.cloud.tencent.com` 换成 `mirrors.aliyun.com` 再来一次。
+
+## 第 3 步：拿到 compose.yaml 和 .env
+
+这两个文件不用自己写，有两种来源，任选一种。
+
+### 来源 A：本项目仓库（推荐）
+
+你下载的 CrossDesk PE 仓库里就有：
+
+```
+源码/server/compose.yaml
+源码/server/.env.example
+```
+
+在本地找到这两个文件，下一步传到服务器。
+
+### 来源 B：上游发布包
+
+1. 打开 `https://github.com/kunkundi/crossdesk-server/releases`；
+2. 下载最新版的 `crossdesk-compose.zip`；
+3. 解压，里面就是 `compose.yaml` 和 `env.example`（注意文件名少了前面的点）。
+
+两个来源的内容是一致的，用哪个都行。
+
+## 第 4 步：上传到 /opt/crossdesk
+
+1. 底部点 **「文件」** 标签（下图 ①）；
+2. 路径栏输入 `/opt/crossdesk` 回车（下图 ②）——目录不存在就先在上面那层新建 `crossdesk`；
+3. 点右上角 **上传** 图标（下图 ④），把 `compose.yaml` 和 `.env.example` 传上去；
+4. 传完在列表里确认两个文件都有、大小不为 0（下图 ③ 那行是 `.env`）。
 
 ![文件面板与路径](images/fs-02-filepanel.png)
 
-> `.env` 是以点开头的隐藏文件。如果列表里没有，在文件面板设置里勾上「显示隐藏文件」。
+> 也可以直接把文件从本地拖进文件面板，效果一样。
 
-## 第 3 步：上传 `compose.yaml` 和 `.env`
+## 第 5 步：生成 .env 并改五项
 
-面板右上角有一排图标（图下 ④）：刷新、上传、下载。
+### 5.1 复制模板
 
-1. 点 **上传**（向上箭头那个），选择本地的 `compose.yaml`，传到现在这个目录；
-2. 同样再传 `.env`；
-3. 传完刷新一下，列表里文件大小不为 0 就成功。
+`.env.example` 是模板，真正生效的是 `.env`。在命令输入条里执行：
 
-也可以直接把本地文件**拖进文件面板**，效果一样。
+```
+cd /opt/crossdesk && cp .env.example .env && chmod 600 .env
+```
 
-## 第 4 步：用内置编辑器改 `.env`
+### 5.2 用内置编辑器改
 
-1. 在列表里选中 `.env`；
-2. 右键 → **编辑**（或直接双击），FinalShell 会用内置编辑器打开它；
-3. 只改下面这几个值，其余保持原样：
+1. 文件面板里选中 `.env` → 右键 → **编辑**（或双击）；
+2. 只改下面这几项，其余保持默认：
 
 ```ini
 EXTERNAL_IP=1.2.3.4          # 公网 IP
@@ -82,25 +144,76 @@ CROSSDESK_SERVER_PORT=9099
 COTURN_PORT=3478
 MIN_PORT=50000
 MAX_PORT=60000
-COTURN_AUTH_SECRET=openssl rand -hex 32 生成的第一串
-COTURN_STATELESS_NONCE_SECRET=openssl rand -hex 32 生成的第二串
+COTURN_AUTH_SECRET=<第一串>
+COTURN_STATELESS_NONCE_SECRET=<第二串>
 ```
 
-4. `Ctrl+S` 保存，关掉编辑器。
+3. `Ctrl+S` 保存，关闭编辑器。
 
-**`INTERNAL_IP` 怎么查**：在终端区敲 `ip -br -4 address`，看 `eth0` 后面那个地址（形如 `10.1.0.17/22`），只填斜杠前面的部分。
+**内网 IP 怎么查**：命令输入条执行 `ip -br -4 address`，看 `eth0` 那行 `10.1.0.17/22`，只填斜杠前部分。
 
-**两个密钥怎么来**：终端区执行 `openssl rand -hex 32`，连按两次，两次结果分别贴进去。
+**两个密钥怎么生成**：执行 `openssl rand -hex 32`，跑两次，两次结果分别填进去。
 
-## 第 5 步：启动服务
+> 为什么 `INTERNAL_IP` 不能填公网 IP：coturn 用它做 `--listening-ip`，绑不上网卡就会一直重启（这次踩过，现象是 3478 端口连不上）。
 
-在命令输入条（图 ④）里输入下面这条，回车：
+## 第 6 步：准备证书
+
+`crossdesk_server` 启动时会检查这两个文件，缺了会一直 `unhealthy`，coturn 也会跟着不起来：
+
+```
+/var/lib/crossdesk/certs/api.crossdesk.cn.key
+/var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt
+```
+
+两条路，任选一条。
+
+### 路线 1：自建一套私有 CA（免费，客户端要内置根证书）
+
+在服务器上一次性生成：CA、服务器证书、以及给客户端的根证书。
+
+```bash
+mkdir -p /var/lib/crossdesk/certs && cd /var/lib/crossdesk/certs
+
+# 1) 私有根证书（10 年）
+openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+  -keyout ca.key -out api.crossdesk.cn_root.crt \
+  -subj "/CN=CrossDesk Root CA/O=CrossDesk"
+
+# 2) 服务器私钥 + CSR（CN 写你的域名或公网 IP）
+openssl req -newkey rsa:2048 -nodes -keyout api.crossdesk.cn.key \
+  -out server.csr -subj "/CN=example.com"
+
+# 3) 用根证书签发服务器证书（1 年）
+openssl x509 -req -in server.csr -CA api.crossdesk.cn_root.crt -CAkey ca.key \
+  -CAcreateserial -out server.crt -days 365 -sha256
+
+# 4) 拼成服务端要的 bundle（服务器证书 + 根证书）
+cat server.crt api.crossdesk.cn_root.crt > api.crossdesk.cn_bundle.crt
+chmod 600 api.crossdesk.cn.key ca.key
+```
+
+生成出来的 **`api.crossdesk.cn_root.crt` 要放进客户端**（Windows 和安卓编译时都要用它），见 [02 客户端编译](02-客户端编译.md)。
+
+### 路线 2：用你已有的域名证书
+
+把证书和私钥按这名字放进去即可：
+
+```bash
+cp 你的证书.crt  /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt
+cp 你的私钥.key  /var/lib/crossdesk/certs/api.crossdesk.cn.key
+```
+
+`_bundle.crt` 要是「服务器证书 + 中间证书」拼起来；客户端内置的根证书必须是签发它的那个根。
+
+## 第 7 步：启动
+
+命令输入条执行：
 
 ```
 cd /opt/crossdesk && docker compose up -d
 ```
 
-等十几秒，看终端输出出现 `Started`。然后确认：
+等十几秒，再确认：
 
 ```
 docker compose ps
@@ -108,87 +221,92 @@ docker compose ps
 
 ![终端区与命令输入条](images/fs-03-terminal.png)
 
-期望输出：
+期望：
 
 ```
 crossdesk_server   Up (healthy)
 crossdesk_coturn   Up
 ```
 
-## 第 6 步：三个必查项（这次踩过的坑）
+`healthy` 说明证书被读到了；`coturn` 是 `Up`（不是 `Restarting`）说明 `INTERNAL_IP` 填对了。
 
-### 6.1 `INTERNAL_IP` 必须是网卡地址
+## 第 8 步：三个必查项
 
-填成公网 IP，coturn 会绑不上网卡，反复重启，表现为「3478 端口连不上」。
+### 8.1 端口真的在听
+
+```
+ss -lntup | grep -E ':9099|:3478'
+```
+
+要看到 `9099`（信令）和 `3478`（STUN/TURN，tcp+udp）。
+
+### 8.2 coturn 没在重启
 
 ```
 docker inspect crossdesk_coturn --format "{{.State.Status}} {{.RestartCount}}"
 ```
 
-`RestartCount` 一直涨就是这个问题。
+`running 0` 才对；数字一直涨就是 `INTERNAL_IP` 或证书有问题。
 
-### 6.2 证书文件必须存在
+### 8.3 云防火墙放行
 
-```
-ls -l /var/lib/crossdesk/certs/
-```
+| 协议 | 端口 | 用途 |
+| --- | --- | --- |
+| TCP | 9099 | 信令（必须） |
+| TCP + UDP | 3478 | STUN / TURN（必须） |
+| UDP | 50000-60000 | 中继媒体（必须，和 `.env` 的 `MIN_PORT`/`MAX_PORT` 一致） |
 
-要有 `api.crossdesk.cn.key` 和 `api.crossdesk.cn_bundle.crt`。缺了的话 `crossdesk_server` 会一直 `unhealthy`，而 coturn 依赖它健康，于是两个都起不来。
-
-### 6.3 云防火墙要放行 UDP 50000-60000
-
-这是媒体中继端口段，只放 9099 和 3478 的话，客户端能登录、能看到在线设备，但一连接就「连接失败」。
-
-```
-协议      端口              策略
-TCP       9099              允许（信令）
-TCP/UDP   3478              允许（STUN/TURN）
-UDP       50000-60000       允许（中继媒体）
-```
+**少了最后一条的后果**：客户端能登录、能看到设备在线，但一连接就「连接失败」——校园网、手机流量这类环境尤其明显。
 
 ---
 
 # 下半部分：终端命令版
 
-同一条流程，纯命令，适合批量部署或排障。
+同样的流程，纯命令。已装 Docker 的可以从第 3 节开始。
 
-## 1. 准备目录与文件
-
-```bash
-mkdir -p /opt/crossdesk
-cd /opt/crossdesk
-# 把 compose.yaml 和 .env 放进这个目录（scp / FinalShell 上传都行）
-ls -l compose.yaml .env
-```
-
-## 2. 生成两个密钥
+## 1. 装 Docker（Ubuntu / Debian）
 
 ```bash
-openssl rand -hex 32   # 填 COTURN_AUTH_SECRET
-openssl rand -hex 32   # 填 COTURN_STATELESS_NONCE_SECRET
+apt update && apt install -y ca-certificates curl gnupg
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://mirrors.cloud.tencent.com/docker-ce/linux/ubuntu/gpg \
+  | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
+https://mirrors.cloud.tencent.com/docker-ce/linux/ubuntu \
+$(. /etc/os-release && echo $VERSION_CODENAME) stable" \
+  > /etc/apt/sources.list.d/docker.list
+
+apt update
+apt install -y docker-ce docker-ce-cli containerd.io \
+  docker-buildx-plugin docker-compose-plugin
+
+docker --version && docker compose version
 ```
 
-## 3. 确认内网地址
+## 2. 建目录、放文件
 
 ```bash
-ip -br -4 address
+mkdir -p /opt/crossdesk && cd /opt/crossdesk
+# 把 compose.yaml 与 .env.example 传进来（scp 或 FinalShell 上传）
+ls -l compose.yaml .env.example
+cp .env.example .env && chmod 600 .env
 ```
 
-输出示例（取 `eth0` 那行）：
-
-```
-eth0   UP   10.1.0.17/22
-```
-
-`INTERNAL_IP` 就填 `10.1.0.17`。
-
-## 4. 编辑 `.env`
+## 3. 生成密钥、查内网 IP
 
 ```bash
-vi .env
+openssl rand -hex 32   # → COTURN_AUTH_SECRET
+openssl rand -hex 32   # → COTURN_STATELESS_NONCE_SECRET
+ip -br -4 address      # → INTERNAL_IP 取 eth0 那个
 ```
 
-必改项：
+## 4. 改 .env
+
+```bash
+vi /opt/crossdesk/.env
+```
 
 ```ini
 EXTERNAL_IP=1.2.3.4
@@ -202,63 +320,71 @@ COTURN_STATELESS_NONCE_SECRET=<第二串>
 COTURN_REALM=example.com
 ```
 
-`vi` 用法：`i` 进入编辑 → 改 → `Esc` → `:wq` 回车。
+## 5. 证书（自建 CA 的一次性脚本）
 
-## 5. 启动并检查
+```bash
+mkdir -p /var/lib/crossdesk/certs && cd /var/lib/crossdesk/certs
+openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+  -keyout ca.key -out api.crossdesk.cn_root.crt \
+  -subj "/CN=CrossDesk Root CA/O=CrossDesk"
+openssl req -newkey rsa:2048 -nodes -keyout api.crossdesk.cn.key \
+  -out server.csr -subj "/CN=example.com"
+openssl x509 -req -in server.csr -CA api.crossdesk.cn_root.crt -CAkey ca.key \
+  -CAcreateserial -out server.crt -days 365 -sha256
+cat server.crt api.crossdesk.cn_root.crt > api.crossdesk.cn_bundle.crt
+chmod 600 api.crossdesk.cn.key ca.key
+ls -l
+```
+
+## 6. 启动与验证
 
 ```bash
 cd /opt/crossdesk
 docker compose up -d
 docker compose ps
+ss -lntup | grep -E ':9099|:3478'
+docker inspect crossdesk_coturn --format "{{.State.Status}} {{.RestartCount}}"
 ```
 
 实测正常输出：
 
 ```
-NAME               STATUS
-crossdesk_server   Up 19 hours (healthy)
-crossdesk_coturn   Up (restarts=0)
+crossdesk_server   Up (healthy)
+crossdesk_coturn   Up
+tcp LISTEN 0.0.0.0:9099
+tcp LISTEN 10.1.0.17:3478
+udp UNCONN 10.1.0.17:3478
+running 0
 ```
 
-## 6. 验证端口真的在听
+## 7. 从外部验证
 
-```bash
-ss -lntup | grep -E ':9099|:3478'
-```
-
-期望：
-
-```
-tcp   LISTEN  0.0.0.0:9099     crossdesk-server
-tcp   LISTEN  <内网IP>:3478    turnserver
-udp   UNCONN  <内网IP>:3478    turnserver
-```
-
-## 7. 从外部验证（在你自己的电脑上）
+在你自己电脑上：
 
 ```powershell
 Test-NetConnection 1.2.3.4 -Port 9099
 ```
 
-能连上说明信令通了。中继是否可用要看客户端日志里有没有 `relay` 候选。
+能连上说明信令通。中继是否可用看客户端日志里有没有 `relay` 候选。
 
 ## 8. 常见问题
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `3478` 端口 `Connection refused` | coturn 没起来（`INTERNAL_IP` 填错最常见） | 改成网卡地址后 `docker compose up -d` |
-| `crossdesk_coturn` 一直 `Restarting` | 同上，绑不上 `--listening-ip` | 同上 |
-| `crossdesk_server` 一直 `unhealthy` | 缺 `certs/` 证书文件 | 补 `api.crossdesk.cn.key` 与 `_bundle.crt` |
-| 能登录、能看到 ID，但一连接就失败 | 只开了 9099 | 补 `UDP 50000-60000` |
-| 手机（流量）连不上电脑（校园网） | 双方都是对称 NAT，必须走中继 | 同上，并确认 coturn 在跑 |
-| 改完 `.env` 没反应 | 容器没重建 | `docker compose up -d` 会重建 |
+| `apt update` 报 404 / GPG 错误 | 系统不是 Ubuntu/Debian，或代号识别错 | 确认 `cat /etc/os-release`，Debian 把源里的 `ubuntu` 换成 `debian` |
+| `docker compose` 命令不存在 | 只装了 docker-ce，没装插件 | `apt install -y docker-compose-plugin` |
+| `3478` 连接被拒 | coturn 没起来，`INTERNAL_IP` 填了公网 IP | 改成网卡地址后 `docker compose up -d` |
+| coturn 一直 `Restarting` | 同上；或 `certs/` 缺文件 | 看 `docker inspect ... RestartCount`，补证书 |
+| server 一直 `unhealthy` | 证书文件不存在/为空 | 按第 6 步生成 |
+| 能登录但一连就失败 | 防火墙缺 `UDP 50000-60000` | 云安全组补规则 |
+| 改了 `.env` 没生效 | 没重建容器 | `docker compose up -d` |
 
-## 9. 常用维护命令
+## 9. 日常维护
 
 ```bash
 cd /opt/crossdesk
-docker compose ps                     # 状态
-docker compose up -d                  # 改完 .env 后重建
+docker compose ps
+docker compose up -d                 # 改完 .env 后重建
 docker compose restart crossdesk-server
 docker compose logs --tail 50 crossdesk-server
 tail -50 /var/log/crossdesk/coturn/turn.log
