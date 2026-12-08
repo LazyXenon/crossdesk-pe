@@ -1,4 +1,4 @@
-# 01 服务端安装（FinalShell 面板版 + 终端版）
+﻿# 01 服务端安装（FinalShell 面板版 + 终端版）
 
 目标：从一台**已经能 SSH 登录的 Linux 云服务器**开始，把它变成 CrossDesk 的信令服务器。
 
@@ -119,31 +119,25 @@ crossdesk-update.py     ← 自动更新器
 
 内容与上游一致（仅换行符不同），用哪个都行。
 
-### 3.1 官方安装器 `install-linux.py` 是干什么的（可选）
+### 3.1 官方安装器 `install-linux.py`（可选，本篇不走这条）
 
-它不算必需的安装步骤，作用是把「部署 + 自动更新」做成一件事，支持两种模式：
+上游包还带了一个官方自动更新安装器，和基础 Compose 部署是两条不同路线：
 
-| 模式 | 用途 |
-| --- | --- |
-| `compose` | 用 Docker Compose 跑服务，并装上 systemd 的自动更新器 |
-| `systemd` | 不用 Docker，直接把二进制做成 systemd 服务 |
+| 模式 | 用途 | 本篇是否采用 |
+| --- | --- | --- |
+| `compose` | 启动 Compose 服务，并安装 systemd 自动更新 worker | 否，先按本篇手动 Compose 部署 |
+| `systemd` | 将完整 Linux 原生发布包装为 systemd 服务，不用 Docker | 否 |
 
-用它的前提：`.env` 配好、**证书已经就位**（脚本会先检查 `certs/api.crossdesk.cn_bundle.crt`，缺了直接报 `Configure the native signaling certificate before deployment`）。
-
-想用就多跑一条：
-
-```bash
-cd /opt/crossdesk && python3 install-linux.py compose
-```
-
-不想用它，`docker compose up -d` 一样能把服务跑起来，只是没有自动更新。
+它需要在独立目录中配好 `.env` 和证书后再运行；传入 `--deployment` 的目录还必须含 `crossdesk-compose.zip` 解压内容。不是把 `install-linux.py` 单独上传到 `/opt/crossdesk` 后就能运行。首次部署以本篇第 4–8 步为准。
 
 ## 第 4 步：上传到 /opt/crossdesk
 
 1. 底部点 **「文件」** 标签（下图 ①）；
 2. 路径栏输入 `/opt/crossdesk` 回车（下图 ②）——目录不存在就先在上面那层新建 `crossdesk`；
-3. 点右上角 **上传** 图标（下图 ④），把 `compose.yaml` 和 `.env.example` 传上去；
-4. 传完在列表里确认两个文件都有、大小不为 0（下图 ③ 那行是 `.env`）。
+3. 点右上角 **上传** 图标（下图 ④），把 `compose.yaml` 和配置模板传上去：
+   - 来源 A（上游 zip）：上传 `env.example`（文件名没有前导点）；
+   - 来源 B（本项目仓库）：上传 `.env.example`（文件名有前导点）。
+4. 传完在列表里确认这两个文件都有、大小不为 0。此时还是模板，还没生成真正生效的 `.env`。
 
 ![文件面板与路径](images/fs-02-filepanel.png)
 
@@ -151,9 +145,17 @@ cd /opt/crossdesk && python3 install-linux.py compose
 
 ## 第 5 步：生成 .env 并改五项
 
-### 5.1 复制模板
+### 5.1 复制模板（看你上一步选了哪个来源）
 
-`.env.example` 是模板，真正生效的是 `.env`。在命令输入条里执行：
+上游 zip 解压出来叫 `env.example`；本项目仓库那份叫 `.env.example`。真正生效的配置统一叫 `.env`。
+
+- 你上传的是上游 zip：
+
+```
+cd /opt/crossdesk && cp env.example .env && chmod 600 .env
+```
+
+- 你上传的是本项目仓库：
 
 ```
 cd /opt/crossdesk && cp .env.example .env && chmod 600 .env
@@ -163,6 +165,8 @@ cd /opt/crossdesk && cp .env.example .env && chmod 600 .env
 
 1. 文件面板里选中 `.env` → 右键 → **编辑**（或双击）；
 2. 只改下面这几项，其余保持默认：
+
+找到文件里这些变量，把等号右边改成自己的值（变量其余部分保留）：
 
 ```ini
 EXTERNAL_IP=1.2.3.4          # 公网 IP
@@ -177,9 +181,30 @@ COTURN_STATELESS_NONCE_SECRET=<第二串>
 
 3. `Ctrl+S` 保存，关闭编辑器。
 
+> 注意：模板里的例子只是样例值，不要整段追加到文件末尾；要在原有同名行上替换。`.env` 中每个变量只能保留一行。
+>
+> **重要：上游 `env.example` 里只有 `EXTERNAL_IP`，并没有 `INTERNAL_IP`、`MIN_PORT`、`MAX_PORT`、`COTURN_STATELESS_NONCE_SECRET`。** 如你用上游模板，按下面来源 A 补齐；用本项目 PE 仓库模板则按来源 B 核对。
+
 **内网 IP 怎么查**：命令输入条执行 `ip -br -4 address`，看 `eth0` 那行 `10.1.0.17/22`，只填斜杠前部分。
 
-**两个密钥怎么生成**：执行 `openssl rand -hex 32`，跑两次，两次结果分别填进去。
+**两个密钥怎么生成**：执行 `openssl rand -hex 32`，跑两次，两次结果分别填进去。上游模板里没有 `COTURN_STATELESS_NONCE_SECRET`，自托管 PE 用的 compose 需要它，所以来源 A 还要补一行。
+
+**来源 A（上游模板）额外补齐**：模板缺这些行时，在文件末尾添加一次；先用命令查重：
+
+```
+grep -E '^(INTERNAL_IP|MIN_PORT|MAX_PORT|COTURN_STATELESS_NONCE_SECRET)=' /opt/crossdesk/.env
+```
+
+如果没有这些变量，就在 FinalShell 内置编辑器末尾新增：
+
+```ini
+INTERNAL_IP=10.1.0.17
+MIN_PORT=50000
+MAX_PORT=60000
+COTURN_STATELESS_NONCE_SECRET=<第二串>
+```
+
+**来源 B（本项目 PE 模板）**：这些变量已在模板中，逐行替换原有值，不要重复追加。
 
 > 为什么 `INTERNAL_IP` 不能填公网 IP：coturn 用它做 `--listening-ip`，绑不上网卡就会一直重启（这次踩过，现象是 3478 端口连不上）。
 
@@ -284,6 +309,20 @@ docker inspect crossdesk_coturn --format "{{.State.Status}} {{.RestartCount}}"
 | TCP | 9099 | 信令（必须） |
 | TCP + UDP | 3478 | STUN / TURN（必须） |
 | UDP | 50000-60000 | 中继媒体（必须，和 `.env` 的 `MIN_PORT`/`MAX_PORT` 一致） |
+### 8.4 证书对系统时钟的要求
+
+本项目的 compose healthcheck 只检查两个文件存在且非空；它**不会验证证书域名、有效期、是否由客户端信任**。为了让客户端和 WebSocket TLS 正常工作，还要在设备上逐项核对：
+
+- `api.crossdesk.cn_bundle.crt` 对应的证书 CN/SAN 必须包含客户端实际连接的域名；若客户端用 IP 直连，证书 SAN 也必须含该 IP；
+- 证书有效期必须覆盖服务器当前时间。服务器重启/校时后，可用 `date -u` 核对；
+- 客户端必须信任签发该叶证书的根证书（PE 使用的根 CA 要与服务器证书的签发链匹配）；
+- `.env` 的 `EXTERNAL_IP` 是公网地址，`INTERNAL_IP` 是网卡地址，不要互换。
+
+复查证书：
+
+```bash
+openssl x509 -in /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt -noout -subject -issuer -dates -ext subjectAltName
+```
 
 **少了最后一条的后果**：客户端能登录、能看到设备在线，但一连接就「连接失败」——校园网、手机流量这类环境尤其明显。
 
