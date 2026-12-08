@@ -331,6 +331,234 @@ openssl x509 -in /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt -noout -su
 
 ---
 
+# 第二部分：1Panel 面板部署
+
+前提：这台服务器上已经装好 1Panel（本文按 v1.10.x 的界面写），浏览器能登录面板。
+
+和第二部分的 FinalShell 相比，走 1Panel 的好处是：容器、文件、终端都在浏览器里，不用装 SSH 客户端。
+
+## 路线 A：容器编排 + Docker 拉取镜像（推荐，全程点界面）
+
+### A1. 进「容器 → 编排」
+
+左侧竖排点 **「容器」**（图 ①），顶部切到 **「编排」**（图 ②）。
+
+![1Panel 编排列表](images/panel-01-compose-list.png)
+
+### A2. 点「创建编排」
+
+右上角 **「创建编排」**（图 ①）会拉出右侧抽屉。
+
+![创建编排抽屉](images/panel-02-create-empty.png)
+
+抽屉里要知道四个位置：
+
+| 标号 | 位置 | 作用 |
+| --- | --- | --- |
+| ① | 返回 / 标题 | 抽屉顶部，随时可退回列表 |
+| ② | 来源：编辑 / 路径选择 / 编排模板 | 粘贴 YAML 选「编辑」；已有目录选「路径选择」 |
+| ③ | 文件夹 | 编排名，同时决定保存目录 `/opt/1panel/docker/compose/<名字>/` |
+| ④ | 确认 | 建好并立刻启动 |
+
+### A3. 填文件夹名并粘贴 compose
+
+1. **文件夹** 填 `crossdesk`；
+2. 编辑器里粘贴下面这份（**变量先写成实际值**，原因见 A4）：
+
+```yaml
+services:
+  crossdesk-server:
+    image: "crossdesk/crossdesk-server:v1.1.48"
+    container_name: crossdesk_server
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      EXTERNAL_IP: "1.2.3.4"
+      CROSSDESK_SERVER_PORT: "9099"
+      COTURN_PORT: "3478"
+      COTURN_AUTH_SECRET: "把第一串贴这里"
+    volumes:
+      - "/var/lib/crossdesk:/var/lib/crossdesk"
+      - "/var/log/crossdesk:/var/log/crossdesk"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -s /var/lib/crossdesk/certs/api.crossdesk.cn.key
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  coturn:
+    image: "coturn/coturn:4.17.2-r0-debian"
+    container_name: crossdesk_coturn
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      crossdesk-server:
+        condition: service_healthy
+    command:
+      - -n
+      - "--listening-port=3478"
+      - "--listening-ip=10.0.0.5"
+      - "--external-ip=1.2.3.4/10.0.0.5"
+      - "--min-port=50000"
+      - "--max-port=60000"
+      - "--static-auth-secret=把第一串贴这里"
+      - "--realm=crossdesk"
+      - "--stateless-nonce-secret=把第二串贴这里"
+      - --fingerprint
+      - --use-auth-secret
+      - --cert=/certs/api.crossdesk.cn_bundle.crt
+      - --pkey=/certs/api.crossdesk.cn.key
+```
+
+![填好编排名与 compose](images/panel-03-create-filled.png)
+
+两处地址别填错：
+
+- `1.2.3.4` 是**公网 IP**；
+- `10.0.0.5` 是**网卡内网 IP**（可以点「终端」执行 `ip -br -4 address` 查，也可在「概览」里看）。
+- 两个密钥用 `openssl rand -hex 32` 生成，各生成一次。
+
+### A4. 环境变量框不是用来给 `${}` 赋值的
+
+抽屉下方有「环境变量」多行框，它的行为容易误解：
+
+![环境变量与 1panel.env 提示](images/panel-04-env-note.png)
+
+面板会把这些内容写进 **`1panel.env`**，并在提示里说明：要在容器里生效，还得在 compose 中手动加 `env_file`。
+
+而 compose 里的 `${VAR}` 插值是 `docker compose` 读取**编排目录下的 `.env`** 完成的，两者不是同一套机制。
+
+所以两条可选做法：
+
+| 做法 | 怎么做 | 适合 |
+| --- | --- | --- |
+| 变量直接写进 compose（本篇用这条） | 如上，把 IP/密钥写成实际值 | 图形界面一次搞定 |
+| 目录里放 `.env` | 先用「文件」把 `.env` 传到 `/opt/1panel/docker/compose/crossdesk/`，再回来用「路径选择」创建编排 | 想以后改配置不动 YAML |
+
+### A5. 确认并看状态
+
+点 **「确认」**，回到编排列表。`crossdesk` 这一行出现，`容器状态` 显示 **运行中 (2/2)** 就表示两个容器都起来了。
+
+第一次会拉镜像，十几秒到几分钟，取决于网速。
+
+### A6. 放证书（编排启动前就该放）
+
+证书目录是 `/var/lib/crossdesk/certs/`，两种办法：
+
+- 用 1Panel **「系统 → 文件」** 上传（下一节 A7 有截图）；
+- 或在编排里先把 `crossdesk-server` 停掉，放好证书再启动（它 healthy 之后 coturn 才会起）。
+
+文件名必须正好这两个：
+
+```
+api.crossdesk.cn.key
+api.crossdesk.cn_bundle.crt
+```
+
+生成方法见本篇第 6 步（自建私有 CA），命令都是现成的，粘到「系统 → 终端」里跑即可。
+
+### A7. 用面板上传文件（放证书、放离线包都用这一页）
+
+左侧 **「系统」→「文件」**，路径栏可以直接输入绝对路径跳转，右上角一排按钮里点 **「上传」**。
+
+![1Panel 文件管理](images/panel-05-files-upload.png)
+
+上传后可以点「解压」「编辑」「更多」，不必回到 SSH。
+
+## 路线 B：离线包部署（仓库里的 服务端离线包）
+
+适合**服务器不能联网**的场景。仓库里 `服务端离线包/` 有现成的脚本和说明。
+
+### B1. 上传离线包
+
+「系统 → 文件」，进入 `/opt`，点 **上传**，把本地 `服务端离线包.zip` 传上去。
+
+### B2. 打开终端（首次要添加本机主机）
+
+左侧 **「系统」→「终端」**。第一次打开会弹「添加主机」，因为面板无法自动认证本机：
+
+![终端首次添加主机](images/panel-06-terminal-host.png)
+
+按图填：
+
+| 字段 | 填什么 |
+| --- | --- |
+| ① 主机地址 | `127.0.0.1` |
+| ② 用户名 | `root` |
+| ③ 密码 | 服务器 root 密码 |
+| ④ 端口 | `22` |
+
+点 **「保存并连接」**（图 ⑤），之后就能直接用这个终端。
+
+### B3. 解压并安装
+
+在终端里逐条执行（每行单独回车）：
+
+```bash
+cd /opt
+```
+
+```bash
+unzip -o 服务端离线包.zip -d crossdesk-offline
+```
+
+```bash
+cd /opt/crossdesk-offline
+```
+
+```bash
+ls
+```
+
+看到 `离线安装.sh`、`server/`、`images/` 就对。接着：
+
+```bash
+bash 离线安装.sh
+```
+
+这一步会做两件事：如果 `images/*.tar` 存在就 `docker load` 导入镜像；然后把 `server/.env.example` 复制成 `.env`、建好 `data` 和 `logs` 目录。
+
+### B4. 改 .env 再启动
+
+用「系统 → 文件」进入 `/opt/crossdesk-offline/server/`，编辑 `.env`（右键或双击打开），把 `EXTERNAL_IP`、`INTERNAL_IP`、两个密钥填成自己的值。
+
+然后回终端：
+
+```bash
+cd /opt/crossdesk-offline
+```
+
+```bash
+bash 离线安装.sh --up
+```
+
+`--up` 表示装完顺带把容器拉起来。
+
+### B5. 验证
+
+```bash
+docker compose ps
+```
+
+```bash
+ss -lntup | grep -E ':9099|:3478'
+```
+
+期望两个容器都是 `Up`，并且 9099、3478 都在听。
+
+## 两条路线共同的三个必查项
+
+| 检查 | 命令（在面板终端里跑） | 期望 |
+| --- | --- | --- |
+| 端口 | `ss -lntup \| grep -E ':9099\|:3478'` | 9099 与 3478（tcp+udp）都有监听 |
+| coturn 不重启 | `docker inspect crossdesk_coturn --format "{{.State.RestartCount}}"` | 输出 `0` |
+| 防火墙 | 云控制台加规则 | `TCP 9099`、`TCP/UDP 3478`、`UDP 50000-60000` |
+
+第三条最容易被忽略：只开 9099 时，客户端能登录、能看到设备在线，但一连接就失败。
+
 # 下半部分：终端命令版
 
 同样的流程，纯命令。已装 Docker 的可以从第 2 节开始。
