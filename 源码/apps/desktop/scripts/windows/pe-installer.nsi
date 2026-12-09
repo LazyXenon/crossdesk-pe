@@ -316,7 +316,16 @@ Section
     ${If} ${Errors}
         !insertmacro Fail "程序文件未写完整。请关闭旧程序并检查磁盘空间。" 6
     ${EndIf}
-    ; 连接时解锁：LogonUI 需要从系统目录加载该凭据提供程序，必须注册 64 位 CLSID。
+    ; 清理旧版遗留的最高权限自启计划任务（PE 已改为普通 HKCU Run 项）
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN "CrossDesk Autostart*" /FO CSV /NH'
+    Pop $R4
+    Pop $R5
+    ${If} $R4 == 0
+        nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Delete /TN "CrossDesk Autostart*" /F'
+        Pop $R4
+        Pop $R5
+        DetailPrint "已清理旧版高权限自启任务。"
+    ${EndIf}    ; 连接时解锁：LogonUI 需要从系统目录加载该凭据提供程序，必须注册 64 位 CLSID。
     SetRegView 64
     ${DisableX64FSRedirection}
     SetOutPath "$SYSDIR"

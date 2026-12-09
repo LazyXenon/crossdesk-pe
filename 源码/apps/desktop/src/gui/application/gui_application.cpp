@@ -2224,8 +2224,11 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   RefreshVbCableEndpoint();
 #endif
   main->set_autostart_enabled(enable_autostart_);
+// PE: always show the normal toggle; Windows autostart is now a plain Run entry.
 #if defined(__OHOS__)
   main->set_autostart_system_managed(true);
+#else
+  main->set_autostart_system_managed(false);
 #endif
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());

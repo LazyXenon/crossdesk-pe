@@ -21,7 +21,8 @@
 namespace crossdesk {
 
 bool SupportsServiceAutostart() {
-  return platform::kAutostartRequiresElevation;
+  // PE: the GUI manages autostart as a per-user Run entry directly.
+  return false;
 }
 
 namespace {
