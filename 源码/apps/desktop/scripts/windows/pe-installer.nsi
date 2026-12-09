@@ -6,20 +6,55 @@
 ${StrStr}
 ${UnStrStr}
 
+; 安装/升级/卸载前：先停服务，再结束客户端与其子进程。
+; 旧逻辑只检测、检测到就中止，所以托盘还挂着时会一直提示“程序在运行”。
 !macro CheckClientRunning PREFIX
-    nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq CrossDesk.exe" /FO CSV /NH'
+    ; 1) 通过 SCM 停止服务，给它一点时间退出。
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" stop CrossDeskService'
     Pop $0
     Pop $1
-    ${If} $0 != 0
-        !insertmacro Fail "未能确认旧客户端是否已退出，请重试。" 4
-    ${EndIf}
-    ${${PREFIX}StrStr} $0 $1 '"crossdesk.exe"'
-    ${If} $0 == ""
-        ${${PREFIX}StrStr} $0 $1 '"CrossDesk.exe"'
-    ${EndIf}
-    ${If} $0 != ""
-        !insertmacro Fail "请先从系统托盘退出正在运行的 CrossDesk，再重试。" 4
-    ${EndIf}
+    Sleep 1200
+
+    ; 2) 强制结束所有相关进程（taskkill 对不存在的进程返回 128，可忽略）。
+    StrCpy $R2 0
+    ${Do}
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM CrossDesk.exe'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM crossdesk_service.exe'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM crossdesk_session_helper.exe'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM crossdesk_updater.exe'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM crossdesk_privacy_window.exe'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM crossdesk_privacy_cursor_helper.exe'
+        Pop $0
+        Pop $1
+        Sleep 500
+
+        ; 3) 复查是否真的退出了。
+        nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq CrossDesk.exe" /FO CSV /NH'
+        Pop $0
+        Pop $1
+        ${${PREFIX}StrStr} $0 $1 'CrossDesk.exe'
+        ${If} $0 == ""
+            ${${PREFIX}StrStr} $0 $1 'crossdesk.exe'
+        ${EndIf}
+        ${If} $0 == ""
+            ${ExitDo}
+        ${EndIf}
+
+        IntOp $R2 $R2 + 1
+        ${If} $R2 >= 8
+            !insertmacro Fail "CrossDesk 仍在后台运行，自动结束未成功。请在任务管理器里结束 CrossDesk.exe（以及 crossdesk_service.exe）后重试。" 4
+        ${EndIf}
+    ${Loop}
 !macroend
 !define PRODUCT "CrossDesk PE"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\CrossDeskPE"
