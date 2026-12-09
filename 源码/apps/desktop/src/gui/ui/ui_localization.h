@@ -149,8 +149,6 @@ inline int ApplyMainWindowStrings(
   strings.set_connect(Text(localization::connect[language]));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_about(Text(localization::about[language]));
-  strings.set_sponsorship_title(Text(localization::sponsorship_title[language]));
-  strings.set_sponsor_via_afdian(Text(localization::sponsor_via_afdian[language]));
   strings.set_ok(Text(localization::ok[language]));
   strings.set_bitrate_warning(Text(localization::Literal(
       "读取本地配置时，以下无效的起始码率已回落到默认值。", language)));
@@ -258,7 +256,6 @@ inline int ApplyMainWindowStrings(
   strings.set_update_available(
       Text(localization::new_version_available[language]));
   strings.set_new_version(Text(localization::new_version[language]));
-  strings.set_check_for_updates(Text(localization::check_for_updates[language]));
   strings.set_checking_for_updates(
       Text(localization::checking_for_updates[language]));
   strings.set_up_to_date(Text(localization::up_to_date[language]));

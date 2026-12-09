@@ -3,7 +3,7 @@
     "bundleName": "com.chunkdash.crossdesk",
     "vendor": "CrossDesk",
     "versionCode": 10004,
-    "versionName": "1.7.9pe",
+    "versionName": "1.7.9PE",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

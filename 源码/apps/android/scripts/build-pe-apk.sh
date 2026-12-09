@@ -33,7 +33,7 @@ with open(sys.argv[1], encoding='utf-8-sig') as file:
 host, port, version = (cfg[k] for k in ('域名', '端口', '版本'))
 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}', host): raise SystemExit('域名格式错误')
 if type(port) is not int or not 1 <= port <= 65535: raise SystemExit('端口格式错误')
-if not re.fullmatch(r'\d{1,5}(\.\d{1,5}){2}pe', version): raise SystemExit('版本格式错误')
+if not re.fullmatch(r'\d{1,5}(\.\d{1,5}){2}PE', version): raise SystemExit('版本格式错误')
 ca = pathlib.Path(cfg['根证书'])
 if ca.is_absolute() or '..' in ca.parts or '\n' in str(ca) or '\\' in str(ca): raise SystemExit('根证书请使用项目内相对路径，目录用 / 分隔')
 print(host); print(port); print(version); print((pathlib.Path(sys.argv[2]) / ca).resolve(strict=True))

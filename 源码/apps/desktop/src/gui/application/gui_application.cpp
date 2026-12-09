@@ -2865,15 +2865,6 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     return SDL_SetClipboardText(text.c_str());
   });
   main->on_export_diagnostic_logs([this] { ExportDiagnosticLogs(); });
-  main->on_open_afdian_sponsor([this] {
-    OpenUrl("https://afdian.com/a/kunkundi");
-  });
-  main->on_open_github_sponsor([this] {
-    OpenUrl("https://github.com/sponsors/kunkundi");
-  });
-  main->on_open_kofi_sponsor([this] {
-    OpenUrl("https://ko-fi.com/kunkundi");
-  });
   main->on_dismiss_release_welcome([this] {
     ui_->main->set_release_welcome_open(false);
     // Retry if the initial write failed while the dialog was on screen.
@@ -2881,10 +2872,6 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         config_center_->SetLastPresentedRelease(CROSSDESK_VERSION) != 0) {
       LOG_WARN("Could not persist the displayed release version");
     }
-  });
-  main->on_check_for_updates([this] {
-    update_checker_->RequestCheck();
-    SyncMainWindow();
   });
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);

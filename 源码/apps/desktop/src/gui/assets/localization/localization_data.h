@@ -293,7 +293,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"桌面墙", {"桌面墙", "DeskHub", "DeskHub", "桌面牆", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub"}},
   {"检查失败，请稍后重试", {"检查失败，请稍后重试", "Check failed. Please try again later.", "Не удалось проверить обновления. Повторите позже.", "檢查失敗，請稍後重試", "チェックに失敗しました。後でもう一度試してください。", "확인에 실패했습니다. 나중에 다시 시도해 주세요.", "Prüfung fehlgeschlagen. Bitte versuchen Sie es später noch einmal.", "La vérification a échoué. Veuillez réessayer plus tard.", "La verificación falló. Inténtelo de nuevo más tarde.", "Falha na verificação. Por favor, tente novamente mais tarde.", "Denetleme başarısız oldu. Daha sonra tekrar deneyin", "הבדיקה נכשלה. נסו שוב מאוחר יותר."}},
   {"无法验证更新服务器的证书。请检查系统证书或 HTTPS 代理设置。", {"无法验证更新服务器的证书。请检查系统证书或 HTTPS 代理设置。", "Could not verify the update server certificate. Check your system certificates or HTTPS proxy settings.", "Не удалось проверить сертификат сервера обновлений. Проверьте системные сертификаты или настройки HTTPS-прокси.", "無法驗證更新伺服器的憑證。請檢查系統憑證或 HTTPS 代理設定。", "更新サーバーの証明書を検証できません。システムの証明書または HTTPS プロキシの設定を確認してください。", "업데이트 서버 인증서를 확인할 수 없습니다. 시스템 인증서 또는 HTTPS 프록시 설정을 확인하세요.", "Das Zertifikat des Update-Servers konnte nicht überprüft werden. Prüfen Sie die Systemzertifikate oder die HTTPS-Proxy-Einstellungen.", "Impossible de vérifier le certificat du serveur de mise à jour. Vérifiez les certificats du système ou les paramètres du proxy HTTPS.", "No se pudo verificar el certificado del servidor de actualizaciones. Revise los certificados del sistema o la configuración del proxy HTTPS.", "Não foi possível verificar o certificado do servidor de atualizações. Verifique os certificados do sistema ou as configurações do proxy HTTPS.", "Güncelleme sunucusunun sertifikası doğrulanamadı. Sistem sertifikalarını veya HTTPS proxy ayarlarını kontrol edin.", "לא ניתן לאמת את האישור של שרת העדכונים. יש לבדוק את אישורי המערכת או את הגדרות ה־Proxy עבור HTTPS."}},
-  {"检查更新", {"检查更新", "Check for updates", "Проверить обновления", "檢查更新", "アップデートを確認する", "업데이트 확인", "Suchen Sie nach Updates", "Rechercher des mises à jour", "Buscar actualizaciones", "Verifique se há atualizações", "Güncellemeleri denetle", "בדיקת עדכונים"}},
+  {"check_for_updates_btn", {"", "", "", "", "", "", "", ""}},
   {"检测到当前桌面会话使用 Wayland。", {"检测到当前桌面会话使用 Wayland。", "The current desktop session uses Wayland.", "Текущий сеанс рабочего стола использует Wayland.", "檢測到當前桌面會話使用 Wayland。", "現在のデスクトップ セッションは Wayland を使用しています。", "현재 데스크톱 세션은 Wayland를 사용합니다.", "Die aktuelle Desktop-Sitzung verwendet Wayland.", "La session de bureau actuelle utilise Wayland.", "La sesión de escritorio actual utiliza Wayland.", "A sessão atual da área de trabalho usa Wayland.", "Geçerli masaüstü oturumu Wayland kullanıyor.", "סביבת שולחן העבודה הנוכחית פועלת ב-Wayland."}},
   {"正在传输", {"正在传输", "Sending", "Передача", "正在傳輸", "送信", "보내는 중", "Senden", "Envoi", "Envío", "Envio", "Aktarılıyor", "בשליחה"}},
   {"正在准备更新…", {"正在准备更新…", "Preparing update…", "Подготовка обновления…", "正在準備更新…", "アップデートを準備しています…", "업데이트 준비 중…", "Update wird vorbereitet…", "Préparation de la mise à jour…", "Preparando actualización…", "Preparando atualização…", "Güncelleme hazırlanıyor…", "מכין את העדכון…"}},
@@ -305,7 +305,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"正在接收", {"正在接收", "Receiving", "Получение", "正在接收", "受信中", "수신", "Empfangen", "Réception", "Recepción", "Recebendo", "Alınıyor", "מקבל"}},
   {"正在操控", {"正在操控", "Controlling", "Управление", "正在操控", "制御する", "제어", "Kontrollieren", "Contrôler", "Controlar", "Controle", "Denetleniyor", "שולט"}},
   {"正在收集候选地址...", {"正在收集候选地址...", "Gathering candidates ...", "Сбор кандидатов...", "正在收集候選地址...", "候補者を集めて…", "후보자를 모으는 중...", "Kandidaten sammeln ...", "Rassembler les candidats...", "Reuniendo candidatos...", "Reunindo candidatos...", "Aday adresler toplanıyor…", "אוסף כתובות מועמדות ..."}},
-  {"正在检查更新…", {"正在检查更新…", "Checking for updates…", "Проверка обновлений…", "正在檢查更新…", "アップデートを確認しています…", "업데이트 확인 중…", "Suche nach Updates…", "Vérification des mises à jour…", "Buscando actualizaciones...", "Verificando atualizações…", "Güncellemeler denetleniyor…", "בודק אם יש עדכונים…"}},
+  {"checking_for_updates_label", {"", "", "", "", "", "", "", ""}},
   {"正在读取…", {"正在读取…", "Checking…", "Проверка…", "正在讀取…", "確認中…", "확인 중…", "Überprüfen…", "Vérification…", "Comprobando…", "Verificando…", "Okunuyor…", "קורא…"}},
   {"正在连接…", {"正在连接…", "Connecting…", "Подключение…", "正在連線…", "接続中…", "연결 중…", "Verbinden…", "Connexion…", "Conectando...", "Conectando…", "Bağlanılıyor…", "מתחבר…"}},
   {"正在退出 CrossDesk……", {"正在退出 CrossDesk……", "Exiting CrossDesk...", "Выход из CrossDesk...", "正在退出 CrossDesk……", "CrossDeskを終了します ...", "CrossDesk 종료 중...", "CrossDesk wird beendet ...", "Sortie de CrossDesk...", "Saliendo de CrossDesk...", "Saindo de CrossDesk...", "CrossDesk kapatılıyor…", "סוגר את CrossDesk..."}},
@@ -322,7 +322,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"源码版本：", {"源码版本：", "Source revision: ", "Ревизия исходного кода: ", "原始碼版本：", "ソース改訂:", "소스 개정:", "Überarbeitung der Quelle:", "Révision de la source :", "Revisión de la fuente:", "Revisão da fonte:", "Kaynak kodu sürümü: ", "גרסת קוד המקור: "}},
   {"点击修改端口", {"点击修改端口", "Click to edit the port", "Нажмите, чтобы изменить порт", "點選修改埠", "クリックしてポートを編集します", "포트를 편집하려면 클릭하세요.", "Klicken Sie, um den Port zu bearbeiten", "Cliquez pour modifier le port", "Haga clic para editar el puerto.", "Clique para editar a porta", "Bağlantı noktasını değiştirmek için tıklayın", "לחצו כדי לשנות את הפורט"}},
   {"点击切换本机 IP", {"点击切换本机 IP", "Click to switch the local IP", "Нажмите, чтобы сменить IP", "點選切換本機 IP", "クリックしてローカルIPを切り替えます", "로컬 IP를 전환하려면 클릭하세요.", "Klicken Sie hier, um die lokale IP zu wechseln", "Cliquez pour changer l'adresse IP locale", "Haga clic para cambiar la IP local", "Clique para mudar o IP local", "Yerel IP adresini değiştirmek için tıklayın", "לחצו כדי להחליף את כתובת ה-IP המקומית"}},
-  {"爱发电", {"爱发电", "AFDIAN", "AFDIAN", "愛發電", "AFDIAN", "아디안", "AFDIAN", "AFDIEN", "AFDIANO", "AFDIAN", "AFDIAN", "AFDIAN"}},
+  {"sponsor_via_external_label", {"", "", "", "", "", "", "", ""}},
   {"版本", {"版本", "Version", "Версия", "版本", "バージョン", "버전", "Version", "Version", "Versión", "Versão", "Sürüm", "גרסה"}},
   {"状态", {"状态", "Status", "Состояние", "狀態", "ステータス", "상태", "Status", "Statut", "Estado", "Estado", "Durum", "מצב"}},
   {"画质优先", {"画质优先", "Quality", "Качество", "畫質優先", "画質", "화질", "Qualität", "Qualité", "Calidad", "Qualidade", "Görüntü kalitesi öncelikli", "עדיפות לאיכות"}},
@@ -421,8 +421,8 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"请重试或检查本机防火墙。", {"请重试或检查本机防火墙。", "Retry or check the local firewall.", "Повторите попытку или проверьте брандмауэр.", "請重試或檢查本機防火牆。", "再試行するか、ローカル ファイアウォールを確認します。", "로컬 방화벽을 다시 시도하거나 확인하세요.", "Versuchen Sie es erneut oder überprüfen Sie die lokale Firewall.", "Réessayez ou vérifiez le pare-feu local.", "Vuelva a intentarlo o verifique el firewall local.", "Tente novamente ou verifique o firewall local.", "Tekrar deneyin veya yerel güvenlik duvarını kontrol edin.", "נסו שוב או בדקו את חומת האש במכשיר הזה."}},
   {"读取失败", {"读取失败", "Read failed", "Ошибка чтения", "讀取失敗", "読み取りに失敗しました", "읽기 실패", "Lesen fehlgeschlagen", "Échec de la lecture", "Error de lectura", "Falha na leitura", "Okunamadı", "הקריאה נכשלה"}},
   {"调整失败，请重试。", {"调整失败，请重试。", "Could not apply settings. Try again.", "Не удалось применить настройки. Повторите попытку.", "調整失敗，請重試。", "設定を適用できませんでした。もう一度やり直してください。", "설정을 적용할 수 없습니다. 다시 시도해 보세요.", "Einstellungen konnten nicht angewendet werden. Versuchen Sie es erneut.", "Impossible d'appliquer les paramètres. Essayer à nouveau.", "No se pudieron aplicar las configuraciones. Intentar otra vez.", "Não foi possível aplicar as configurações. Tente novamente.", "Ayar uygulanamadı. Tekrar deneyin.", "לא ניתן היה להחיל את ההגדרות. נסו שוב."}},
-  {"特别赞助", {"特别赞助", "Special sponsors", "Особые спонсоры", "特別贊助", "特別協賛", "특별 후원", "Besondere Sponsoren", "Sponsors spéciaux", "Patrocinadores especiales", "Patrocinadores especiais", "Özel sponsorlar", "נותני חסות מיוחדים"}},
-  {"赞助支持", {"赞助支持", "Sponsorship", "Поддержка проекта", "贊助支援", "開発を支援", "후원", "Sponsoring", "Parrainage", "Patrocinio", "Patrocínio", "Sponsorluk desteği", "תמיכה בפרויקט"}},
+  {"sponsor_special_title", {"", "", "", "", "", "", "", ""}},
+  {"sponsor_support_title", {"", "", "", "", "", "", "", ""}},
   {"跟随系统", {"跟随系统", "Follow system", "Как в системе", "跟隨系統", "システム設定に従う", "시스템 설정 따르기", "Systemsprache", "Langue du système", "Idioma del sistema", "Idioma do sistema", "Sistem dilini kullan", "לפי המערכת"}},
   {"跟随设备设置", {"跟随设备设置", "Follow device settings", "Настройки устройства", "跟隨裝置設定", "デバイスの設定に従ってください", "기기 설정을 따르세요.", "Befolgen Sie die Geräteeinstellungen", "Suivre les paramètres de l'appareil", "Siga la configuración del dispositivo", "Siga as configurações do dispositivo", "Cihaz ayarlarını kullan", "לפי הגדרות המכשיר"}},
   {"跨页 ", {"跨页 ", "Other pages ", "Вне страницы ", "跨頁 ", "その他のページ ", "기타 페이지 ", "Andere Seiten ", "Autres pages ", "Otras páginas ", "Outras páginas ", "Diğer sayfalar: ", "בדפים אחרים "}},
@@ -941,13 +941,13 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"p2p_closed", "对等连接已关闭"},
   {"no_such_id", "无此 ID"},
   {"about", "关于"},
-  {"sponsorship_title", "赞助支持"},
-  {"sponsor_via_afdian", "爱发电"},
+  {"sponsorship_title", ""},
+  {"sponsor_via_external", ""},
   {"notification", "通知"},
   {"new_version", "新版本"},
   {"new_version_available", "新版本可用"},
-  {"check_for_updates", "检查更新"},
-  {"checking_for_updates", "正在检查更新…"},
+  {"check_for_updates", ""},
+  {"checking_for_updates", ""},
   {"up_to_date", "已是最新版本"},
   {"update_check_failed", "检查失败，请稍后重试"},
   {"update_check_certificate_error", "无法验证更新服务器的证书。请检查系统证书或 HTTPS 代理设置。"},
@@ -1344,7 +1344,7 @@ inline constexpr const char* kSlintLiterals[] = {
   "控制窗口最小化时暂停接收视频，降低本机解码资源占用。",
   "鼠标灵敏度",
   "滚轮灵敏度",
-  "特别赞助",
+  "",
   "本端地址",
   "对端地址",
   "低负载编码",
@@ -1588,7 +1588,7 @@ inline constexpr const char* kSlintLiterals[] = {
   X(no_such_id) \
   X(about) \
   X(sponsorship_title) \
-  X(sponsor_via_afdian) \
+  X(sponsor_via_external) \
   X(notification) \
   X(new_version) \
   X(new_version_available) \

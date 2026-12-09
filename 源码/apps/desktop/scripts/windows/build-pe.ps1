@@ -13,7 +13,7 @@ if ($hostName.Length -gt 253 -or $hostName -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-
 }
 $port = 0
 if (![int]::TryParse([string]$portValue, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { throw 'Port must be an integer from 1 to 65535.' }
-if ($version -notmatch '^(\d{1,5})\.(\d{1,5})\.(\d{1,5})pe$') { throw 'Version must look like 1.7.9pe.' }
+if ($version -notmatch '^(\d{1,5})\.(\d{1,5})\.(\d{1,5})PE$') { throw 'Version must look like 1.7.9pe.' }
 $parts = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], 0)
 if ($parts | Where-Object { $_ -gt 65535 }) { throw 'Each version number must be at most 65535.' }
 $numeric = $parts -join '.'
