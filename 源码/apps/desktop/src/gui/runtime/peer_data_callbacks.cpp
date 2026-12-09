@@ -26,6 +26,7 @@
 #include "platform.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "runtime/privacy_session_policy.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
 #ifdef __OHOS__
@@ -185,6 +186,21 @@ void PeerEventHandler::OnReceiveDataBuffer(
   MiniRtcPeerPtr* bound_peer =
       handler->IsDirect() ? handler->DirectPeer() : runtime->peer_;
   std::string json_str(data, size);
+  if (viewer && source_id == viewer->control_data_label_ &&
+      json_str.find("\"automation_result\"") != std::string::npos) {
+    const auto reply = nlohmann::json::parse(json_str, nullptr, false);
+    if (reply.is_object() && reply.value("type", nlohmann::json{}) == "automation_result") {
+      const auto id = reply.find("id");
+      if (reply.value("version", nlohmann::json{}) == 1 && id != reply.end() &&
+          id->is_number_unsigned() && id->get<uint64_t>() <= INT64_MAX) {
+        const auto result = reply.find("result");
+        const bool applied = reply.value("ok", nlohmann::json{}) == true && result != reply.end() &&
+            result->is_object() && result->value("state", nlohmann::json{}) == "applied";
+        viewer->legacy_display_input_.Acknowledge(id->get<int64_t>(), applied);
+      }
+      return;
+    }
+  }
   if (json_str.find("\"automation\"") != std::string::npos) {
     const auto request = nlohmann::json::parse(json_str, nullptr, false);
     if (request.is_object() && request.value("type", nlohmann::json{}) == "automation") {
@@ -294,10 +310,17 @@ void PeerEventHandler::OnReceiveDataBuffer(
         !runtime->devices_.SupportsDisplayWindows()) return;
     std::unique_lock lock(runtime->connection_status_mutex_);
     if (!runtime->controller_connection_epochs_.contains(remote_id)) return;
-    if (remote_action.window_displays.empty())
+    if (remote_action.window_displays.empty()) {
       runtime->controller_display_windows_.erase(remote_id);
-    else
-      runtime->controller_display_windows_[remote_id] = std::move(remote_action.window_displays);
+    } else {
+#ifdef _WIN32
+      const bool separate_cursor = !PrivacySessionPolicy::IsWebController(remote_id);
+#else
+      const bool separate_cursor = remote_action.separate_display_cursor;
+#endif
+      runtime->controller_display_windows_[remote_id] = {
+          std::move(remote_action.window_displays), separate_cursor};
+    }
     return;
   }
   if (remote_action.type == ControlType::microphone_request) {
@@ -545,6 +568,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->remote_host_info_received_ = true;
         props->wayland_share_ended_ = remote_action.i.wayland_share_ended;
         props->display_windows_supported_ = remote_action.i.supports_display_windows;
+        props->display_input_supported_ = remote_action.i.supports_display_input;
+        props->separate_display_cursor_supported_ = remote_action.i.supports_separate_display_cursor;
         props->display_windows_reported_ = remote_action.i.display_windows_reported;
         props->relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->precise_wheel_supported_ = remote_action.i.supports_precise_wheel;
@@ -626,7 +651,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
                             remote_action.i.host_name_size);
       {
         std::unique_lock lock(runtime->connection_status_mutex_);
-        runtime->connection_host_names_[remote_id] = host_name;
+        auto& host = runtime->controller_hosts_[remote_id];
+        host.name = host_name;
+        if (source_id == runtime->control_data_label_)
+          host.platform = remote_action.i.platform;
         if (handler->incoming_history_) {
           auto& history = runtime->controller_history_[remote_id];
           auto& record = history.record;
@@ -741,7 +769,8 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   if (remote_action.type == ControlType::mouse) {
     return devices_.ApplyRemoteMouse(remote_id, remote_action.m.flag,
         [this, &remote_id, &remote_action, display] {
-          return InjectRemoteMouse(remote_id, remote_action.m, display);
+          return InjectRemoteMouse(remote_id, remote_action,
+              remote_action.mouse_display >= 0 ? remote_action.mouse_display : display);
         });
   } else if (remote_action.type == ControlType::keyboard) {
     return keyboard_.ApplyRemoteEvent(remote_id, remote_action);
@@ -749,23 +778,15 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     return keyboard_.ApplyRemoteState(remote_id, remote_action);
   } else if (remote_action.type == ControlType::display_id) {
     const int ret = devices_.SwitchDisplay(remote_action.d);
-    if (ret == 0) {
-      selected_display_ = remote_action.d;
-      return InputOutcome::applied;
-    } else {
-      LOG_WARN("Display switch skipped, invalid display_id={}",
-               remote_action.d);
-      return InputOutcome::failed;
-    }
+    if (ret == 0) return InputOutcome::applied;
+    LOG_WARN("Display switch skipped, invalid display_id={}", remote_action.d);
+    return InputOutcome::failed;
   }
   return InputOutcome::ignored;
 }
 
 InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
-                                          const Mouse& incoming, int display) {
-  RemoteAction remote_action{};
-  remote_action.type = ControlType::mouse;
-  remote_action.m = incoming;
+                                          RemoteAction remote_action, int display) {
 #if _WIN32
   auto& mouse = remote_action.m;
   POINT anchor{};
@@ -778,7 +799,7 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
     if (anchor.x >= target.left && anchor.x < target.right &&
         anchor.y >= target.top && anchor.y < target.bottom) {
       if (!std::isfinite(mouse.x) || !std::isfinite(mouse.y)) return InputOutcome::failed;
-      mouse = locked_mouse_motion_[remote_id].Translate(incoming, locked, target);
+      mouse = locked_mouse_motion_[remote_id].Translate(mouse, locked, target);
       translated = true;
     }
   }

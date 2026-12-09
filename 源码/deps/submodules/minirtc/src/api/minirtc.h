@@ -73,7 +73,9 @@ enum MiniRtcConnectionStatus {
   /// The signaling server could not find the target ID.
   MiniRtcConnectionNoSuchTransmissionId,
   /// The target exists but is not available for joining.
-  MiniRtcConnectionRemoteUnavailable
+  MiniRtcConnectionRemoteUnavailable,
+  /// The enabled network proxy produced no usable local TURN relay candidate.
+  MiniRtcConnectionProxyRelayUnavailable
 };
 
 /// Signaling connection/login events; MiniRtcInit() does not wait for these events.
@@ -91,7 +93,9 @@ enum MiniRtcSignalStatus {
   /// Signaling transport reported server closure.
   MiniRtcSignalServerClosed,
   /// TLS certificate verification failed.
-  MiniRtcSignalTlsCertError
+  MiniRtcSignalTlsCertError,
+  /// The server announced shutdown or restart. The client will reconnect.
+  MiniRtcSignalServerRestarting
 };
 
 /// Observed transport path in a network report, not a requested TURN policy.
@@ -226,6 +230,8 @@ enum MiniRtcNativeVideoFrameType : uint32_t {
   MiniRtcNativeVideoFrameD3D11Nv12 = 5,
   /// Decoded NV12 texture on the decoder device (Windows output).
   MiniRtcNativeVideoFrameD3D11DecodedNv12 = 6,
+  /// Output-only OHCodec buffer. See harmony_codec in the payload.
+  MiniRtcNativeVideoFrameHarmonyCodec = 7,
 };
 
 /// NV12 planes in CPU memory. Strides are bytes per row, including padding.
@@ -267,6 +273,12 @@ typedef struct {
 typedef union {
   MiniRtcCpuNv12Frame cpu_nv12;
   MiniRtcAndroidMediaCodecFrame android_media_codec;
+  /// render(owner, OHNativeWindow*) submits once. A null window detaches the
+  /// target even after submission. Releasing an unused token drops the frame.
+  struct {
+    int (*render)(void* owner, void* native_window);
+    const void* decoder;  /// Stable identity while any output token is retained.
+  } harmony_codec;
   MiniRtcCudaNv12Frame cuda_nv12;
   /// ID3D11Texture2D and its borrowed IDXGIResource::GetSharedHandle value.
   /// Readers acquire and release keyed mutex key 0 while accessing the pixels.
@@ -759,6 +771,30 @@ MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithLogDirectory(
 MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(
     const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec);
 
+/// Full ID-session proxy. Strings are copied at creation. Credentials are optional.
+enum { MiniRtcNetworkProxyVersion = 1 };
+typedef struct MiniRtcNetworkProxy {
+  size_t struct_size;
+  uint32_t version;
+  const char* url;
+  const char* username;
+  const char* password;
+} MiniRtcNetworkProxy;
+
+/// Blocking draft check. Opens one verified WSS connection without registering an ID.
+enum MiniRtcProxyCheckResult {
+  MiniRtcProxyWssReady = 0, MiniRtcProxyInvalid = -1, MiniRtcProxyConnectionFailed = -2,
+  MiniRtcProxyCertificateFailed = -3, MiniRtcProxyTimeout = -4
+};
+/// A positive result is the HTTP status of a refused CONNECT. SOCKS5 failures
+/// return -1000 minus the protocol status (method, authentication, or CONNECT).
+MINIRTC_API int MiniRtcCheckNetworkProxy(const MiniRtcNetworkProxy* config, const char* host, int port);
+MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithNetworkProxy(
+    const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec,
+    const MiniRtcNetworkProxy* config);
+MINIRTC_API int MiniRtcNormalizeNetworkProxy(const char* input, size_t size,
+    char* output, size_t capacity);
+
 /// Create a peer whose signaling connections use an HTTP CONNECT proxy.
 /// Empty proxy selects direct signaling. Returns nullptr for invalid proxy text.
 /// The proxy is copied during creation and reused for every signaling retry.
@@ -850,6 +886,12 @@ MINIRTC_API int MiniRtcDisconnectPeerConnection(
  */
 MINIRTC_API int MiniRtcSendSignalMessage(
     MiniRtcPeerPtr* peer_ptr, const char* message, size_t size);
+
+/// Configure optional per-endpoint diagnostics before MiniRtcInit. Directory is private UTF-8.
+MINIRTC_API int MiniRtcSetDiagnosticDirectory(MiniRtcPeerPtr* peer, const char* directory);
+/// Read current installation details or the most recent local failure, even after a server change.
+MINIRTC_API int MiniRtcReadDiagnosticReport(const char* directory, const char* host, int port,
+                                           bool last_failure, char* output, size_t capacity);
 
 /** Enable versioned public announcements for an identity peer before MiniRtcInit.
  * The directory is copied. Controller and other peers can omit this opt-in. */
@@ -1001,6 +1043,14 @@ MINIRTC_API int MiniRtcSetVideoSendPaused(
  * existence or key-frame delivery, and does not request a remote encoder.
  */
 MINIRTC_API int MiniRtcRequestVideoKeyFrame(MiniRtcPeerPtr* peer_ptr, const char* stream_id);
+
+/** Ask a specific remote RTP sender to refresh a negotiated video stream.
+ * Uses receiver-side RTCP FIR pacing and keeps decoding incoming frames.
+ * Returns 0 if a request was sent, -1 if unavailable or already paced.
+ */
+MINIRTC_API int MiniRtcRequestRemoteVideoKeyFrame(
+    MiniRtcPeerPtr* peer_ptr, const char* remote_id, size_t remote_id_size,
+    const char* stream_id);
 
 /// Request local key frames for all outgoing video streams on current peers.
 /// Return values and asynchronous behavior follow MiniRtcRequestVideoKeyFrame.

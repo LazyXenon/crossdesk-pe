@@ -14,6 +14,11 @@ UpdateChecker::UpdateChecker(std::string current_version, Fetch fetch)
 UpdateChecker::~UpdateChecker() { Stop(); }
 
 bool UpdateChecker::RequestCheck(TimePoint now) {
+#ifdef CROSSDESK_PE_HOST
+  // PE 自托管版不发任何上游版本请求。
+  (void)now;
+  return false;
+#endif
   if (stopped_ || pending_.valid()) {
     return false;
   }
@@ -29,6 +34,10 @@ bool UpdateChecker::RequestCheck(TimePoint now) {
 }
 
 bool UpdateChecker::Poll(TimePoint now) {
+#ifdef CROSSDESK_PE_HOST
+  (void)now;
+  return false;
+#endif
   if (stopped_) {
     return false;
   }

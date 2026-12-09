@@ -18,7 +18,9 @@ remain available. The native archive excludes GUPnP and its HTTP/XML dependencie
 
 Open **Game mode** in the floating session menu. The stick defaults to WASD and supports diagonals. Action buttons can bind to keyboard keys or mouse buttons and default to LMB, RMB, Space and R. On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
 
-Tap the gear, then tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. The **Layout profiles** menu lets you duplicate, name and switch profiles. The device saves up to 12 profiles with up to 12 action buttons each.
+On a host that supports touch input, tap a waypoint outside the controls in **Game mode**, even while holding the stick. Swipe open space to turn. To drag the map or pinch to zoom, also turn on **Native touch**. The game then handles gestures outside the controls, and you can drag LMB or RMB to turn on hosts with relative mouse input.
+
+In the floating menu, tap **Edit game controls** next to **Exit game mode**. Tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. Tap the checkmark to finish editing and resume play. The **Layout profiles** menu lets you duplicate, name and switch profiles. The device saves up to 12 profiles with up to 12 action buttons each.
 
 ## Trusted device authentication
 
@@ -44,8 +46,10 @@ PiP/background transitions preserve the session state; disconnecting clears it.
 ## Background connection and Picture in Picture
 
 An established remote desktop session supports native Picture in Picture (PiP).
-After the first video frame appears, switching to another app automatically
-starts PiP when the device and system settings allow it. The PiP window shows
+**Settings → Enter Picture in Picture when switching apps** is enabled by default.
+With this setting enabled, switching apps after the first video frame can start
+PiP on devices that allow it. Turn the setting off to hide the remote screen
+when returning to the Home Screen or opening another app. The PiP window shows
 the live remote desktop; restoring the app returns to the existing session and
 requests a fresh key frame. Remote mouse buttons are released when the app loses focus.
 
@@ -301,10 +305,9 @@ mode. It supports left, right and middle button drags and scrolling on both axes
 
 The touch pointer and virtual mouse both follow the desktop’s reported cursor shape,
 including text, pointing hand and resize cursors. When the cursor is already in the
-video, iOS hides the local overlay. Custom cursor bitmaps follow the fitted desktop
-size, with at most one screen pixel per source pixel. The click hotspot follows
-the same scale, and pinch zoom keeps the pointer at that on-screen size. Until the bitmap is available,
-the standard shape remains visible.
+video, iOS hides the local overlay. The on-screen arrow is about 15 points tall at any desktop resolution or pinch zoom.
+Custom cursors are sized by their visible pixels, with the click hotspot scaled
+with the artwork. The standard shape appears until the bitmap is available.
 
 ## System keyboard and remote text
 
@@ -561,22 +564,22 @@ prevent viewport gestures.
 
 When zoomed in, moving the pointer toward a screen edge pans the video in
 relative and absolute modes, including with an external mouse or a held virtual
-mouse button. At 1×, continuing outward at the top or bottom of the image still
-pans it vertically. Two-finger swipes scroll the remote app at any zoom level.
+mouse button. At 1×, the video stays in place as the pointer moves, including
+at the edges. Two-finger swipes scroll the remote app at any zoom level.
 Drag with three fingers to pan manually while controlling a device.
 In automatic pan mode, opening the keyboard reveals the last clicked or tapped
 desktop point if the keyboard covers it. Pinching while the keyboard is open
 keeps the gesture under the fingers, then reveals the input row again at the
 new zoom level. Closing the keyboard removes this temporary lift from the
 zoomed view. A manual pan keeps the chosen position.
-With the keyboard open, move the cursor toward the top of the keyboard toolbar
-to bring the desktop underneath it into view. This works at any zoom level,
-including while dragging with a virtual mouse button held.
+When zoomed in with the keyboard open, move the cursor toward the top of the
+keyboard toolbar to bring the desktop underneath it into view. This also works
+while dragging with a virtual mouse button held.
 Panning stops with the pointer movement and retains its position after release.
-At the vertical limit, the visible image occupies at least 20% of the viewport
-height regardless of zoom. If the entire image is shorter than that, its full
-height remains visible. The bounds account for letterboxing. Pinching back to
-1× or switching displays restores the centered view.
+Each axis pans only to reveal content beyond that screen edge. Once the image
+edge reaches the screen edge, movement stops on that axis. An axis that already
+fits keeps its existing margins. Pinching back to 1× or switching displays
+restores the centered view.
 
 ## Touch controls and device validation
 
@@ -585,8 +588,8 @@ remote frame arrives. Drag its top strip to reposition the panel. Enable **Virtu
 in Mouse control to move the pointer and panel together when dragging the strip. In relative mode, tapping the remote view clicks at the arrow tip.
 A two-finger tap right-clicks at the current pointer in relative mode, or at the
 center of the tap in absolute mode. In absolute mode, a one-finger tap clicks at the touched location. The virtual
-left button always clicks at the arrow tip. The right button right-clicks there. With button following and automatic panning enabled, the video pans
-at the screen edges to keep the buttons within reach.
+left button always clicks at the arrow tip. The right button right-clicks there. With button following and automatic panning enabled,
+the zoomed-in desktop pans at the screen edges to keep the buttons within reach.
 Settings and the floating menu share the virtual mouse visibility preference.
 The app remembers your choice across connections and restarts. Showing the bar
 again in the same session restores its position. The bar overlays
@@ -631,13 +634,15 @@ a data-channel problem:
    from the desktop. Progress is ACK-driven. Received files are stored in the
    app's `Documents/Received` directory and can be exported with the share
    button beside the transfer status or Finder's Files tab.
-6. **Ctrl+Alt+Del:** the floating menu sends the existing Windows service
-   command when the remote advertises an available system service. Other hosts
-   display a service requirement hint. Clipboard, control and transfer feedback
-   are shown separately and cleared when the session ends.
+6. **Ctrl+Alt+Del:** when connected to Windows, open the remote keyboard and
+   select **More → System → Security options**. This sends the command when the
+   remote Windows service is available. If the service is unavailable, the
+   keyboard displays a hint. Clipboard, control and transfer feedback are shown
+   separately and cleared when the session ends.
 
 Network status samples and caches displayed measurements once per second while
-the panel is open; video-frame redraws reuse that snapshot. Traffic and connection RTT
+the panel is open. Incoming frames of the same size update only the video view.
+Traffic and connection RTT
 expire after three seconds without a valid report; RTT uses the desktop's
 0.25-weight smoothing. FPS counts distinct frames submitted to the native
 display layer during the last second. Video delay averages calibrated capture

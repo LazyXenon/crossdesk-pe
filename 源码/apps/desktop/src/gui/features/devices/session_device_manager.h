@@ -9,8 +9,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -23,16 +25,17 @@
 
 #include "device_controller.h"
 #include "display_info.h"
+#include "features/devices/peer_audio_stream.h"
 #include "features/input/captured_keyboard_queue.h"
 #include "features/input/remote_mouse_buttons.h"
 #include "native_touch_session.h"
 #include "screen_sharing_power.h"
 #include "speaker_capture_controller.h"
 #ifdef __APPLE__
+#include "platform/macos/input/mac_keyboard_input_source.h"
 #include "platform/macos/virtual_display/headless_display.h"
 #endif
 
-struct SDL_AudioStream;
 #ifdef _WIN32
 struct tagMSG;
 #endif
@@ -112,6 +115,9 @@ public:
   void PushAudio(const std::string& remote_id, const char *data, size_t size);
 
   bool SupportsTextInput() const;
+#ifdef __APPLE__
+  bool MacInputMethodActive() const { return mac_keyboard_source_.UsesInputMethod(); }
+#endif
   bool SendTextCommand(const std::string& text);
   bool SendKeyboardCommand(int key_code, bool is_down, uint32_t scan_code,
                            bool extended);
@@ -154,13 +160,35 @@ private:
   bool SyncDisplayInfo();
   void RefreshIdleDisplays();
   void UpdateDisplayCaptures(const std::vector<std::string>& controllers);
-  std::unique_ptr<ScreenCapturer> StartDisplayWindowCapture(int slot, const DisplayInfo& display);
-  struct DisplayCapture {
-    std::unique_ptr<ScreenCapturer> capturer;
-    std::optional<DisplayInfo> target;
-    std::chrono::steady_clock::time_point retry_at{};
+  struct DisplayCaptureKey {
+    int slot;
+    bool separate_cursor;
+    uint64_t privacy_revision = 0;
+    auto operator<=>(const DisplayCaptureKey&) const = default;
   };
-  std::unordered_map<int, DisplayCapture> display_captures_;
+  struct DisplayCapture {
+    struct Source {
+      std::string stream;
+#ifdef _WIN32
+      ~Source();
+      void* cursor_monitor = nullptr;
+      bool embedded = false;
+      std::atomic<std::chrono::steady_clock::time_point> last_frame{std::chrono::steady_clock::now()};
+#endif
+    };
+    std::optional<DisplayInfo> target;
+    std::shared_ptr<Source> source;
+    std::chrono::steady_clock::time_point retry_at{};
+#ifdef _WIN32
+    bool prefer_dxgi = false;
+#endif
+    std::unique_ptr<ScreenCapturer> capturer;
+  };
+  bool StartDisplayWindowCapture(DisplayCaptureKey key, DisplayCapture& capture,
+                                 std::unique_ptr<ScreenCapturer> backend, int fps);
+  // Serialize the input worker's primary-output switch with auxiliary startup.
+  std::mutex display_captures_mutex_;
+  std::map<DisplayCaptureKey, DisplayCapture> display_captures_;
   void SetDisplayInfoList(std::vector<DisplayInfo> displays);
   void ResetCaptureMetrics();
   uint64_t RecordCaptureCadence(std::chrono::steady_clock::time_point now,
@@ -168,7 +196,7 @@ private:
 
   GuiRuntime &owner_;
   uint32_t output_device_ = 0;
-  std::unordered_map<std::string, SDL_AudioStream*> output_streams_;
+  std::unordered_map<std::string, PeerAudioStream> output_streams_;
   std::chrono::steady_clock::time_point next_audio_output_retry_{};
   ScreenCapturerFactory *screen_capturer_factory_ = nullptr;
   ScreenCapturer *screen_capturer_ = nullptr;
@@ -177,6 +205,7 @@ private:
   ScreenSharingPower screen_sharing_power_;
 #ifdef __APPLE__
   MacHeadlessDisplay headless_display_;
+  MacKeyboardInputSource mac_keyboard_source_;
 #endif
   std::atomic<bool> cursor_capture_dirty_{true};
   SpeakerCaptureController speaker_capture_;

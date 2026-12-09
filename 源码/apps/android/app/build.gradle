@@ -6,14 +6,8 @@ android {
         version = release(36) { minorApiLevel = 1 }
     }
     ndkVersion = '28.2.13676358'
-    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = 'cn.crossdesk.mobile'
-        def peHost = providers.gradleProperty('crossdeskPeHost').orElse('crossdesk.example.com').get()
-        def pePort = providers.gradleProperty('crossdeskPePort').orElse('9099').get().toInteger()
-        if (!(peHost ==~ /[A-Za-z0-9][A-Za-z0-9.-]*/) || pePort < 1 || pePort > 65535) throw new GradleException('Invalid PE signaling endpoint')
-        buildConfigField 'String', 'PE_HOST', '"' + peHost + '"'
-        buildConfigField 'int', 'PE_PORT', pePort.toString()
         minSdk = 26
         targetSdk = 36
         versionCode = providers.gradleProperty('crossdeskVersionCode').get().toInteger()
@@ -27,7 +21,7 @@ android {
     }
     sourceSets.main.jniLibs.srcDirs = [layout.buildDirectory.dir('native')]
     sourceSets.main.res.srcDirs += [layout.buildDirectory.dir('generated/cursors/res')]
-    sourceSets.main.assets.srcDirs += [layout.buildDirectory.dir('generated/notices'), layout.buildDirectory.dir('generated/pe-ca')]
+    sourceSets.main.assets.srcDirs += [layout.buildDirectory.dir('generated/notices')]
     sourceSets.androidTest.java.srcDirs = ['../test/android/java']
     sourceSets.androidTest.assets.srcDirs = ['../test/android/assets']
     buildTypes.release { minifyEnabled = false }
@@ -59,13 +53,3 @@ tasks.register('generateCursorResources', Exec) {
     commandLine 'python3', cursorGenerator, 'android', cursorResources.get().asFile
 }
 tasks.named('preBuild').configure { dependsOn 'generateCursorResources' }
-
-def peCaOutput = layout.buildDirectory.dir('generated/pe-ca')
-def peCaInput = rootProject.file(providers.gradleProperty('crossdeskPeRootCa').orElse('../../deps/submodules/minirtc/src/ws/api.crossdesk.cn_root.crt').get())
-tasks.register('stagePeRootCa', Copy) {
-    inputs.file(peCaInput)
-    from(peCaInput)
-    into(peCaOutput)
-    rename { 'pe-root-ca.pem' }
-}
-tasks.named('preBuild').configure { dependsOn 'stagePeRootCa' }

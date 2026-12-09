@@ -73,14 +73,14 @@ def write_pages(output, catalog, additional, revision, minirtc):
         component['documents'] = documents
     (output / 'ThirdPartyLicenses.json').write_text(json.dumps(
         {'schemaVersion': 1, 'components': components}, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    tags = [] if os.environ.get('CROSSDESK_PE_SOURCE_EXPORT') == '1' else git('tag', '--points-at', 'HEAD').splitlines()
+    tags = git('tag', '--points-at', 'HEAD').splitlines()
     tag = os.environ.get('CROSSDESK_SOURCE_TAG')
     if tag and tag not in tags:
         raise ValueError(f'Source tag {tag!r} does not point to the build commit')
     if not tag:
         versions = sorted(value for value in tags if value.startswith(('v', 'android-v')))
         tag = versions[0] if versions else None
-    dirty = os.environ.get('CROSSDESK_PE_SOURCE_EXPORT') == '1' or bool(git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'))
+    dirty = bool(git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'))
     if os.environ.get('CROSSDESK_RELEASE_BUILD') == 'YES' and (dirty or not tag or not tag.startswith(('v', 'android-v'))):
         raise ValueError('Release source must be a clean checkout of a version tag, with matching submodules')
     metadata = {
@@ -98,14 +98,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     (output / 'PRIVACY.md').write_text((ROOT / 'PRIVACY.md').read_text(encoding='utf-8'), encoding='utf-8')
     catalog = json.loads((ROOT / 'apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json').read_text())
-    if os.environ.get('CROSSDESK_PE_SOURCE_EXPORT') == '1':
-        if os.environ.get('CROSSDESK_SOURCE_TAG'):
-            raise ValueError('A PE source export is not an upstream release tag')
-        provenance = json.loads((ROOT / 'upstream.json').read_text(encoding='utf-8'))
-        revision, minirtc = provenance['crossdeskReference'], provenance['miniRtcReference']
-    else:
-        revision = git('rev-parse', 'HEAD')
-        minirtc = git('rev-parse', 'HEAD', cwd=ROOT / 'deps/submodules/minirtc')
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    minirtc = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT / 'deps/submodules/minirtc', text=True).strip()
     parts = [
         'CrossDesk Android — open-source notices\n',
         'CrossDesk: GPL-3.0-only; MiniRTC: LGPL-3.0-only. Other components retain their own licenses.\n'

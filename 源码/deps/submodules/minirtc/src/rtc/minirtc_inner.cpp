@@ -2,6 +2,7 @@
 #include "video_frame_rate.h"
 
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <nlohmann/json.hpp>
 
@@ -107,6 +108,41 @@ MiniRtcPeerPtr* MiniRtcCreatePeerWithSignalingProxy(const MiniRtcParams* params,
   auto* peer = MiniRtcCreatePeerWithVideoCodec(params, log_directory, codec);
   if (peer) peer->pc_params.signaling_proxy = normalized;
   return peer;
+}
+
+int MiniRtcCheckNetworkProxy(const MiniRtcNetworkProxy* config, const char* host, int port) {
+  if (!config || config->struct_size < sizeof(*config) || config->version != MiniRtcNetworkProxyVersion || !host || port < 1 || port > 65535)
+    return MiniRtcProxyInvalid;
+  try {
+    auto proxy = minirtc::MakeNetworkProxy(config->url, config->username, config->password);
+    auto target = minirtc::ParseSignalServerAddress(host);
+    if (!target || !proxy) return MiniRtcProxyInvalid;
+    std::promise<int> result;
+    auto ready = result.get_future();
+    auto client = std::make_shared<minirtc::WsClient>(nullptr, nullptr, "", nullptr, proxy);
+    client->SetProbeCallback([&](int status) { result.set_value(status); });
+    int status = MiniRtcProxyConnectionFailed;
+    if (client->Connect(target->Url(port)) == 0)
+      status = ready.wait_for(std::chrono::seconds(15)) == std::future_status::ready
+          ? ready.get() : MiniRtcProxyTimeout;
+    client->Shutdown();
+    return status;
+  } catch (...) { return MiniRtcProxyConnectionFailed; }
+}
+
+MiniRtcPeerPtr* MiniRtcCreatePeerWithNetworkProxy(const MiniRtcParams* params,
+    const char* log_directory, MiniRtcVideoCodec codec, const MiniRtcNetworkProxy* config) {
+  if (!params || !config || config->struct_size < sizeof(*config) ||
+      config->version != MiniRtcNetworkProxyVersion || !config->url)
+    return nullptr;
+  try {
+    auto snapshot = minirtc::MakeNetworkProxy(config->url, config->username, config->password);
+    if (!snapshot) return nullptr;
+    nice_turn_tls_set_context_factory(&minirtc::WsClient::CreateTurnTlsContext);
+    auto* peer = MiniRtcCreatePeerWithVideoCodec(params, log_directory, codec);
+    if (peer) peer->pc_params.network_proxy = std::move(snapshot);
+    return peer;
+  } catch (...) { return nullptr; }
 }
 
 void MiniRtcDestroyPeer(MiniRtcPeerPtr** peer_ptr) {
@@ -282,6 +318,15 @@ int MiniRtcRequestVideoKeyFrame(MiniRtcPeerPtr* peer_ptr,
   }
 
   return peer_ptr->peer_connection->RequestVideoKeyFrame(stream_id);
+}
+
+int MiniRtcRequestRemoteVideoKeyFrame(MiniRtcPeerPtr* peer_ptr,
+                                      const char* remote_id, size_t remote_id_size,
+                                      const char* stream_id) {
+  if (!peer_ptr || !peer_ptr->peer_connection || !remote_id || !remote_id_size ||
+      !stream_id || !*stream_id) return -1;
+  return peer_ptr->peer_connection->RequestRemoteVideoKeyFrame(
+      std::string(remote_id, remote_id_size), stream_id);
 }
 
 int MiniRtcUpdateVideoSettings(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
@@ -479,6 +524,14 @@ int MiniRtcSendSignalMessage(MiniRtcPeerPtr* peer_ptr, const char* message,
     return -1;
   }
   return peer_ptr->peer_connection->SendSignalMessage(message, size);
+}
+
+int MiniRtcSetDiagnosticDirectory(MiniRtcPeerPtr* peer, const char* directory) {
+  if (!peer || !peer->peer_connection || !directory || !*directory) return -1;
+  try {
+    peer->peer_connection->SetDiagnosticDirectory(directory);
+    return 0;
+  } catch (...) { return -1; }
 }
 
 int MiniRtcSetAnnouncementCacheDirectory(MiniRtcPeerPtr* peer, const char* directory) {

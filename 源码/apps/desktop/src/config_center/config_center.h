@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "proxy_settings.h"
+#include "network/https_proxy.h"
 #include "privacy/privacy_screen_mode.h"
 #include "slint_backend_preference.h"
 
@@ -77,6 +79,15 @@ class ConfigCenter {
   int SetServerHost(const std::string& signal_server_host);
   int SetServerPort(int signal_server_port);
   static std::optional<std::string> NormalizeSignalingProxy(const std::string& proxy);
+  static std::optional<std::string> NormalizeNetworkProxy(const std::string& proxy);
+  ProxySettings GetProxySettings() const;
+#ifdef _WIN32
+  bool RestoreProxyFromHostConfig(const std::string& snapshot);
+#endif
+  HttpProxyRoute GetUpdateProxy() const;
+  int SetProxySettings(ProxySettings draft, const std::optional<std::string>& new_password = {});
+  bool GetProxyPassword(const ProxySettings& proxy, std::string& password) const;
+  MiniRtcPeerPtr* CreateIdPeer(const MiniRtcParams* params, const char* log, MiniRtcVideoCodec codec) const;
   int SetSignalingProxy(const std::string& proxy);
   int SetServerEndpoint(const std::string& address, int port);
   int SetSelfHosted(bool enable_self_hosted);
@@ -93,7 +104,6 @@ class ConfigCenter {
   int SetDaemon(bool enable_daemon);
   int SetPrivacyScreen(bool enable_privacy_screen);
   int SetPrivacyLocalUnlock(bool allowed);
-  int SetPrivacyScreenMode(PrivacyScreenMode mode);
 #ifdef __APPLE__
   int SetAutoVirtualDisplay(bool enabled);
   bool IsAutoVirtualDisplay() const { return auto_virtual_display_.load(); }
@@ -143,18 +153,24 @@ class ConfigCenter {
   bool IsReceiverPaddingProbingDisabled() const;
   bool IsForceRelay() const;
   bool IsEnableSrtp() const;
-  const std::string& GetSignalingProxy() const { return signaling_proxy_; }
-  bool HasValidSignalingProxy() const { return signaling_proxy_valid_; }
+  std::string GetSignalingProxy() const { auto p = GetProxySettings(); return p.mode == ProxyMode::SignalingOnly ? p.url : ""; }
+  bool HasValidSignalingProxy() const { return ValidProxySettings(GetProxySettings()); }
   std::string GetSignalServerHost() const;
   int GetSignalServerPort() const;
   std::string GetDefaultServerHost() const;
   int GetDefaultSignalServerPort() const;
+  static int PublicProxySignalPort();
   bool IsSelfHosted() const;
   bool IsEnableAutostart() const;
   bool IsEnableDaemon() const;
   bool IsEnablePrivacyScreen() const;
   bool IsPrivacyLocalUnlockAllowed() const;
+#if defined(_WIN32) || defined(__APPLE__)
+  int SetPrivacyScreenMode(PrivacyScreenMode mode);
   PrivacyScreenMode GetPrivacyScreenMode() const { return privacy_screen_mode_.load(); }
+#else
+  static constexpr PrivacyScreenMode GetPrivacyScreenMode() { return PrivacyScreenMode::black; }
+#endif
   bool IsLockOnDisconnect() const;
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
@@ -207,18 +223,28 @@ class ConfigCenter {
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
-  std::string signaling_proxy_;
-  bool signaling_proxy_valid_ = true;
+  mutable std::mutex proxy_mutex_;
+  ProxySettings proxy_;
   std::string signal_server_host_ = "";
-  std::string signal_server_host_default_ = "crossdesk.example.com";
+#ifdef CROSSDESK_PE_SERVER_HOST
+  std::string signal_server_host_default_ = CROSSDESK_PE_SERVER_HOST;
+#else
+  std::string signal_server_host_default_ = "api.crossdesk.cn";
+#endif
   int signal_server_port_ = 0;
+#ifdef CROSSDESK_PE_SERVER_PORT
+  int server_port_default_ = CROSSDESK_PE_SERVER_PORT;
+#else
   int server_port_default_ = 9099;
-  bool enable_self_hosted_ = true;
+#endif
+  bool enable_self_hosted_ = false;
   bool enable_autostart_ = false;
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
+#if defined(_WIN32) || defined(__APPLE__)
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
+#endif
 #ifdef __APPLE__
   std::atomic<bool> auto_virtual_display_{true};
   std::atomic<bool> macos_immersive_fullscreen_{true};

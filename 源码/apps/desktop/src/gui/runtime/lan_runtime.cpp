@@ -18,7 +18,8 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
     const auto id = MakeDisplayStreamId(i);
     MiniRtcAddVideoStream(peer, id.c_str());
   }
-  MiniRtcAddAudioStream(peer, audio_label_.c_str());
+  MiniRtcAddAudioStreamWithContentType(peer, audio_label_.c_str(),
+                                       MiniRtcAudioContentType::SystemAudio);
   MiniRtcAddDataStream(peer, data_label_.c_str(), false);
   for (const auto& label :
        {mouse_label_, std::string(kCursorImageStream), keyboard_label_, control_data_label_, file_label_,
@@ -88,7 +89,9 @@ void GuiRuntime::InitializeLan() {
     // successfully populated the managed peer's MiniRtcParams snapshot.
     MiniRtcParams params{};
     params.hardware_acceleration = true;
+#if !defined(__OHOS__)
     params.native_video_output = true;
+#endif
     const auto codec = config_center_->GetPreferredVideoCodec();
     params.enable_srtp = true;
     params.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
@@ -321,6 +324,9 @@ void GuiRuntime::BeginShutdown() {
   if (stopping_) return;
   stopping_ = true;
   StopMicrophone();
+#ifdef _WIN32
+  session_microphone_defaults_.SetConnected(false);
+#endif
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   if (lan_) lan_->Stop();

@@ -104,6 +104,7 @@ class IceTransport {
   int SendVideoFrame(const MiniRtcVideoFrame* video_frame,
                      const std::string& stream_name);
 
+  int RequestRemoteVideoKeyFrame(const std::string& stream_name);
   int RequestVideoKeyFrame(const std::string& stream_name);
 
   int RequestAllVideoKeyFrames();
@@ -226,6 +227,7 @@ class IceTransport {
   bool native_video_output_ = false;
   bool use_trickle_ice_ = true;
   bool use_reliable_ice_ = false;
+  bool using_network_proxy_ = false;
   MiniRtcTurnMode turn_mode_ = MiniRtcTurnMode::MiniRtcTurnDisabled;
   bool enable_srtp_ = true;
   bool audio_data_srtp_enabled_ = false;

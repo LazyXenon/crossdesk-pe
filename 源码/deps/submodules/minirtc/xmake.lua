@@ -1,4 +1,4 @@
-﻿set_project("minirtc")
+set_project("minirtc")
 set_version("0.0.1")
 set_license("LGPL-3.0-only")
 
@@ -231,28 +231,8 @@ target("ws")
     set_kind("object")
     add_deps("log")
     add_files("src/ws/*.cpp")
+    add_includedirs("src/api")
     add_includedirs("src/ws", {public = true})
-    if is_plat("windows") then
-        set_values("crossdesk.root_ca_path", get_config("CROSSDESK_PE_ROOT_CA") or
-            path.join(os.projectdir(), "证书/api.crossdesk.cn_root.crt"))
-        after_load(function(target)
-            target:add("includedirs", path.join(target:autogendir(), "root_ca"))
-        end)
-        before_build(function(target)
-            local certificate = target:values("crossdesk.root_ca_path")
-            local pem = assert(io.readfile(certificate), "Place the server root certificate at " .. certificate)
-            local body = pem:match("^%s*%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-%s+([A-Za-z0-9+/=%s]+)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-%s*$")
-            assert(body and body:find("[A-Za-z0-9+/]"), "Expected one PEM root certificate in " .. certificate)
-            local output = '#pragma once\nstatic const char kCrossDeskEmbeddedRootCaPem[] = R"PEM(-----BEGIN CERTIFICATE-----\n' ..
-                body:gsub("\r\n", "\n"):gsub("%s+$", "") .. '\n-----END CERTIFICATE-----\n)PEM";\n'
-            local directory = path.join(target:autogendir(), "root_ca")
-            local header = path.join(directory, "crossdesk_root_ca_generated.h")
-            if not os.isfile(header) or io.readfile(header) ~= output then
-                os.mkdir(directory)
-                io.writefile(header, output)
-            end
-        end)
-    end
 
 target("rtp")
     set_kind("object")
@@ -305,7 +285,7 @@ target("media")
     add_includedirs("src/shared")
     if is_harmony then
         add_files("src/media/video/decode/harmony/*.cpp")
-        add_syslinks("native_media_codecbase", "native_media_core", "native_media_vdec", "hilog_ndk.z", {public = true})
+        add_syslinks("native_media_codecbase", "native_media_core", "native_media_vdec", "native_image", "native_window", "hilog_ndk.z", {public = true})
     end
     if is_os("windows") then
         local amf_sdk = get_config("AMD_AMF_SDK_DIR")

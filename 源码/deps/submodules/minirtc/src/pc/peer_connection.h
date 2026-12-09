@@ -29,6 +29,7 @@
 #include "ws_client.h"
 #include "reconnect_login.h"
 #include "announcement_sync.h"
+#include "client_diagnostics.h"
 
 namespace minirtc {
 
@@ -55,6 +56,7 @@ typedef struct {
   const char* cfg_path;
 
   std::string signaling_proxy;
+  NetworkProxyPtr network_proxy;
   const char* signal_server_ip;
   int signal_server_port;
   bool hardware_acceleration;
@@ -123,6 +125,7 @@ class PeerConnection {
   MiniRtcSignalStatus GetSignalStatus();
 
   int SendVideoFrame(const MiniRtcVideoFrame* video_frame, const char* stream_id);
+  int RequestRemoteVideoKeyFrame(const std::string& remote_id, const char* stream_id);
   int RequestVideoKeyFrame(const char* stream_id);
   int RequestAllVideoKeyFrames();
   int UpdateVideoBitrateLimit(const std::string& remote_id, int max_bitrate_bps);
@@ -154,6 +157,7 @@ class PeerConnection {
 
   int64_t GetSystemTimeMicros();
 
+  void SetDiagnosticDirectory(const char* directory) { diagnostic_directory_ = directory; }
   void SetAnnouncementCacheDirectory(const char* path) {
     announcements_ = std::make_unique<AnnouncementSync>(std::filesystem::u8path(path));
   }
@@ -163,6 +167,8 @@ class PeerConnection {
   int ForceSignalReconnect();
 
  private:
+  std::string diagnostic_directory_;
+  ClientDiagnostics diagnostics_;
   int Login();
   int ExchangeSignal(MiniRtcSignalExchangeStage stage, const std::string& message);
   int SendJoinRequestLocked(const std::string& transmission_id);
@@ -208,6 +214,7 @@ class PeerConnection {
   std::string cfg_signal_server_ip_;
   std::string cfg_signal_server_port_;
   std::optional<IceServerConfiguration> legacy_turn_config_;
+  NetworkProxyPtr network_proxy_;
   bool per_connection_ice_config_ = false;
   std::string cfg_hardware_acceleration_;
   std::string cfg_native_video_output_;

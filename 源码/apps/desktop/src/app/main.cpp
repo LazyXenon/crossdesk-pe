@@ -21,12 +21,15 @@
 #include "platform/windows/executable_path.h"
 #include "platform/windows/privacy/privacy_display_off.h"
 #include "platform/windows/gui/slint_backend.h"
+#include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
+#include "platform/windows/virtual_display/usbmmidd_virtual_display.h"
 #include "service_host.h"
 #include "service_lifetime.h"
 #include "shutdown_order.h"
 #include "unattended_config.h"
+#include "unattended_power.h"
 #include "shared_identity.h"
 #endif
 
@@ -459,16 +462,25 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     crossdesk::InitLogger(log_directory.string());
+    crossdesk::UnattendedPower power(wide_name);
     crossdesk::Render render;
-    // Older registered services do not provide a progress event.
-    HANDLE heartbeat = OpenEventW(EVENT_MODIFY_STATE, FALSE,
-                                  (wide_name + L".heartbeat").c_str());
-    const int result = render.RunUnattended(stop, heartbeat);
-    if (heartbeat) CloseHandle(heartbeat);
+    const int result = render.RunUnattended(stop, power);
     CloseHandle(stop);
     return result;
   }
   // Installer maintenance must not start the GUI or the process supervisor.
+  if (argc == 2 && (std::strcmp(argv[1], "--install-display-driver") == 0 ||
+                    std::strcmp(argv[1], "--install-audio-driver") == 0)) {
+    if (!crossdesk::IsAdministratorProcess()) return ERROR_ELEVATION_REQUIRED;
+    crossdesk::PathManager paths("CrossDesk");
+    crossdesk::InitLogger(paths.GetLogPath().string(), "crossdesk-driver-setup");
+    if (std::strcmp(argv[1], "--install-audio-driver") == 0)
+      return static_cast<int>(crossdesk::InstallVbCableDriver());
+    std::string error;
+    const auto result = crossdesk::InstallUsbmmiddDriver(crossdesk::LocateUsbmmiddPackage(), &error);
+    if (!error.empty()) crossdesk::get_logger()->warn("Virtual display driver setup: {}", error);
+    return static_cast<int>(result);
+  }
   if (argc == 2 && (std::strcmp(argv[1], "--autostart-migrate") == 0 ||
                     std::strcmp(argv[1], "--autostart-uninstall") == 0)) {
     crossdesk::PathManager paths("CrossDesk");

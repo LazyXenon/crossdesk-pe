@@ -35,6 +35,8 @@ const char* ConnectionStatusToString(MiniRtcConnectionStatus status) {
       return "gathering";
     case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:
       return "disconnected";
+    case MiniRtcConnectionProxyRelayUnavailable:
+      return "proxy_relay_unavailable";
     case MiniRtcConnectionStatus::MiniRtcConnectionFailed:
       return "failed";
     case MiniRtcConnectionStatus::MiniRtcConnectionClosed:
@@ -62,6 +64,8 @@ const char* SignalStatusToString(MiniRtcSignalStatus status) {
       return "closed";
     case MiniRtcSignalStatus::MiniRtcSignalReconnecting:
       return "reconnecting";
+    case MiniRtcSignalStatus::MiniRtcSignalServerRestarting:
+      return "server_restarting";
     case MiniRtcSignalStatus::MiniRtcSignalServerClosed:
       return "server_closed";
     case MiniRtcSignalStatus::MiniRtcSignalTlsCertError:
@@ -271,7 +275,15 @@ int PeerConnection::Init(PeerConnectionParams params) {
     return -1;
   }
   uri_ = address->Url(signal_server_port_);
+  if (!diagnostic_directory_.empty()) {
+    try {
+      diagnostics_ = ClientDiagnostics::Open(diagnostic_directory_.c_str(),
+                                              cfg_signal_server_ip_.c_str(), signal_server_port_);
+    } catch (...) { diagnostics_ = {}; }
+    if (diagnostics_.id.empty()) LOG_WARN("Signaling diagnostic storage unavailable");
+  }
 
+  network_proxy_ = params.network_proxy;
   legacy_turn_config_.reset();
   per_connection_ice_config_ = false;
   connection_info_.starting_bitrates = starting_bitrates;
@@ -281,7 +293,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
   connection_info_.native_video_output = native_video_output_;
   connection_info_.trickle_ice = trickle_ice_;
   connection_info_.reliable_ice = reliable_ice_;
-  connection_info_.turn_mode = turn_mode_;
+  connection_info_.turn_mode = network_proxy_ ? MiniRtcTurnForceTcp : turn_mode_;
   connection_info_.enable_srtp = enable_srtp_;
   connection_info_.video_content_type = video_content_type_;
   connection_info_.video_codec = video_codec_;
@@ -309,7 +321,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
            video_content_type_ == MiniRtcVideoContentType::ScreenContent
                ? "screen_content"
                : "realtime_video");
-  LOG_INFO("TURN mode [{}]", MiniRtcTurnModeName(turn_mode_));
+  LOG_INFO("TURN mode [{}]", MiniRtcTurnModeName(connection_info_.turn_mode));
 
   on_receive_video_buffer_ = params.on_receive_video_buffer;
   on_receive_audio_buffer_ = params.on_receive_audio_buffer;
@@ -361,6 +373,10 @@ int PeerConnection::Init(PeerConnectionParams params) {
         if (t == "user_join_transmission")
           outgoing_joins_.erase(it);
       }
+      if (j.contains("status") && ((t == "login" && j["status"] == "fail") ||
+          (t == "user_join_transmission" && j["status"] == "failed"))) {
+        diagnostics_.Failure(t == "login" ? "login" : "join", j);
+      }
       if (internal_signal_types_.find(t) != internal_signal_types_.end()) {
         ProcessSignal(msg);
         return;
@@ -382,6 +398,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
       LOG_INFO("Login to signal server");
       Login();
     } else if (WsStatus::WsFailed == ws_status) {
+      diagnostics_.Failure("transport", {{"error_code", "SIGNAL_CONNECTION_FAILED"}});
       ws_status_ = WsStatus::WsFailed;
       SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalFailed);
       ClearPeerConnections("signal failed");
@@ -393,11 +410,12 @@ int PeerConnection::Init(PeerConnectionParams params) {
       ClearPeerConnections("signal closed");
       on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalClosed, user_id_.data(),
                         user_id_.size(), user_data_);
-    } else if (WsStatus::WsReconnecting == ws_status) {
-      ws_status_ = WsStatus::WsReconnecting;
-      SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalReconnecting);
-      on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalReconnecting, user_id_.data(),
-                        user_id_.size(), user_data_);
+    } else if (ws_status == WsReconnecting || ws_status == WsServerRestarting) {
+      ws_status_ = ws_status;
+      const auto status = ws_status == WsServerRestarting
+                              ? MiniRtcSignalServerRestarting : MiniRtcSignalReconnecting;
+      SetSignalStatus(status);
+      on_signal_status_(status, user_id_.data(), user_id_.size(), user_data_);
     } else if (WsStatus::WsServerClosed == ws_status) {
       ws_status_ = WsStatus::WsServerClosed;
       SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalServerClosed);
@@ -405,6 +423,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
       on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalServerClosed, user_id_.data(),
                         user_id_.size(), user_data_);
     } else if (WsStatus::WsTlsCertError == ws_status) {
+      diagnostics_.Failure("transport", {{"error_code", "TLS_CERTIFICATE_ERROR"}});
       ws_status_ = WsStatus::WsTlsCertError;
       SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
       ClearPeerConnections("signal TLS certificate error");
@@ -414,8 +433,14 @@ int PeerConnection::Init(PeerConnectionParams params) {
   };
 
   clock_ = std::make_shared<SystemClock>();
+  std::function<void()> on_connect_failure;
+  if (!diagnostics_.id.empty()) {
+    on_connect_failure = [this] {
+      diagnostics_.Failure("transport", {{"error_code", "SIGNAL_CONNECTION_FAILED"}});
+    };
+  }
   ws_transport_ = std::make_shared<WsClient>(on_receive_ws_msg_, on_ws_status_,
-                                             std::move(params.signaling_proxy));
+      std::move(params.signaling_proxy), std::move(on_connect_failure), network_proxy_);
   signal_sender_ = std::make_shared<CallbackSignalSender>(
       [ws = ws_transport_](const std::string& message) {
         if (ws->GetStatus() != WsStatus::WsOpened) return -1;
@@ -449,7 +474,7 @@ int PeerConnection::UpdateConnectionSettings(bool hardware_acceleration,
   std::lock_guard lock(connection_info_mutex_);
   connection_info_.hardware_acceleration = hardware_acceleration;
   connection_info_.video_codec = codec;
-  connection_info_.turn_mode = turn_mode;
+  connection_info_.turn_mode = network_proxy_ ? MiniRtcTurnForceTcp : turn_mode;
   if (desktop_realtime_rate_control.has_value())
     connection_info_.desktop_realtime_rate_control = *desktop_realtime_rate_control;
   return 0;
@@ -494,6 +519,10 @@ int PeerConnection::Login() {
   json message = on_signal_exchange_
       ? json{{"type", "login"}, {"user_id", user_id_with_pwd_}}
       : reconnect_login_.Request(user_id_with_pwd_, now);
+  if (!diagnostics_.id.empty()) {
+    message["diagnostic_id"] = diagnostics_.id;
+    LOG_INFO("Signaling login diagnostic_id={}", diagnostics_.id);
+  }
   if (announcements_) announcements_->PrepareLogin(message, uri_, user_id_);
   message["join_delivery_version"] = 1;
   message["heartbeat_version"] = 1;
@@ -504,6 +533,7 @@ int PeerConnection::Login() {
 #endif
   message["session_resume_version"] = 1;
   message["ice_config_version"] = 1;
+  if (network_proxy_) message["turn_tls"] = true;
   legacy_turn_config_.reset();
   per_connection_ice_config_ = false;
 
@@ -562,7 +592,8 @@ int PeerConnection::Join(const std::string& transmission_id) {
   }
 
   if (signal_status_ == MiniRtcSignalStatus::MiniRtcSignalConnecting ||
-      signal_status_ == MiniRtcSignalStatus::MiniRtcSignalReconnecting) {
+      signal_status_ == MiniRtcSignalStatus::MiniRtcSignalReconnecting ||
+      signal_status_ == MiniRtcSignalStatus::MiniRtcSignalServerRestarting) {
     pending_join_transmission_id_ = transmission_id;
     leave_ = false;
 #ifndef NDEBUG
@@ -603,7 +634,8 @@ int PeerConnection::Leave(const std::string& transmission_id) {
   if (!cancelled_pending_join &&
       MiniRtcSignalStatus::MiniRtcSignalConnected != signal_status) {
     if (signal_status == MiniRtcSignalStatus::MiniRtcSignalConnecting ||
-        signal_status == MiniRtcSignalStatus::MiniRtcSignalReconnecting) {
+        signal_status == MiniRtcSignalStatus::MiniRtcSignalReconnecting ||
+        signal_status == MiniRtcSignalStatus::MiniRtcSignalServerRestarting) {
       LOG_WARN("Signal not ready for leave yet, status=[{}]",
                SignalStatusToString(signal_status));
     } else {
@@ -694,6 +726,7 @@ MiniRtcSignalStatus PeerConnection::GetSignalStatus() {
 
 bool PeerConnection::IsTerminalConnectionStatus(MiniRtcConnectionStatus status) const {
   return status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+         status == MiniRtcConnectionProxyRelayUnavailable ||
          status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
          status == MiniRtcConnectionStatus::MiniRtcConnectionClosed;
 }
@@ -916,6 +949,14 @@ int PeerConnection::SendVideoFrame(const MiniRtcVideoFrame* video_frame,
   }
 
   return 0;
+}
+
+int PeerConnection::RequestRemoteVideoKeyFrame(const std::string& remote_id,
+                                              const char* stream_id) {
+  std::shared_lock lock(peer_connection_map_mutex_);
+  auto it = peer_connection_map_.find(remote_id);
+  if (it == peer_connection_map_.end() || !it->second) return -1;
+  return it->second->RequestRemoteVideoKeyFrame(stream_id);
 }
 
 int PeerConnection::RequestVideoKeyFrame(const char* stream_id) {
@@ -1231,6 +1272,11 @@ bool PeerConnection::BuildConnectionInfo(const json& message,
     LOG_WARN("No fresh ICE configuration was supplied by signaling");
     return false;
   }
+  // Keep TLS hostnames intact for SNI and certificate verification. Only
+  // proxied peers advertise this capability to the signaling service.
+  if (!network_proxy_)
+    config.servers.erase(std::remove_if(config.servers.begin(), config.servers.end(),
+        [](const auto& server) { return server.tls; }), config.servers.end());
   if (MiniRtcIsRelayOnly(info.turn_mode) &&
       std::none_of(config.servers.begin(), config.servers.end(),
                    [&](const auto& server) {
@@ -1244,6 +1290,7 @@ bool PeerConnection::BuildConnectionInfo(const json& message,
   LOG_INFO(
       "Using per-connection ICE configuration, endpoints [{}], expires [{}]",
       config.servers.size(), config.expires_at);
+  config.proxy = network_proxy_;
   info.ice_config = std::move(config);
   return true;
 }

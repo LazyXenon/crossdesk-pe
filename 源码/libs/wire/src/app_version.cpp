@@ -315,17 +315,11 @@ std::optional<VersionInfo> ParseVersionInfo(const nlohmann::json& json) {
   }
   // Invalid/missing version data is a failed check, never "up to date".
   const auto numeric_end = FindNumericEnd(info.version, 0);
-  if (numeric_end == 0 || info.version[numeric_end - 1] == '.') {
+  if (numeric_end == 0 || info.version[numeric_end - 1] == '.' ||
+      (numeric_end < info.version.size() &&
+       (numeric_end + 1 == info.version.size() ||
+        (info.version[numeric_end] != '-' && info.version[numeric_end] != '+')))) {
     return std::nullopt;
-  }
-  if (numeric_end < info.version.size()) {
-    const char next = info.version[numeric_end];
-    // A build tag such as "1.7.8pe" is a local distribution marker, not an
-    // invalid version. Separators keep the historical "-"/"+" forms working.
-    if (next != '-' && next != '+' &&
-        std::isalpha(static_cast<unsigned char>(next)) == 0) {
-      return std::nullopt;
-    }
   }
   std::istringstream parts(info.version.substr(0, numeric_end));
   std::string part;

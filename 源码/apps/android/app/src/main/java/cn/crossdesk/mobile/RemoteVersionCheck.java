@@ -1,28 +1,20 @@
 package cn.crossdesk.mobile;
 
+import android.os.Handler;
+import android.os.Looper;
+import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
 import java.util.function.Consumer;
-
 import javax.net.ssl.HttpsURLConnection;
-
-import org.json.JSONObject;
-
-import android.os.Handler;
-import android.os.Looper;
 
 /** One check per desktop session. State and completion callbacks run on main. */
 final class RemoteVersionCheck {
+    /** PE 自托管版关闭上游版本比对，避免误报"被控端版本过低"。 */
+    static volatile boolean sEnabled = true;
     static final String NOTICE = "被控端版本过低，请升级到最新版本。";
     static final String RELEASE_URL = "https://version.crossdesk.cn/version.json";
-    /**
-     * Self-hosted PE builds carry a local build tag ("1.7.8pe") and are always
-     * older than the upstream release manifest, so the upstream comparison would
-     * nag on every session. MainActivity turns this off for PE distributions;
-     * tests keep the default.
-     */
-    static volatile boolean sEnabled = true;
     interface Cancellation { void cancel(); }
     interface Fetcher { Cancellation fetch(Consumer<byte[]> completion); }
 
@@ -39,11 +31,7 @@ final class RemoteVersionCheck {
         this.notify = notify;
     }
 
-    void connected() {
-        if (!sEnabled) return;
-        connected = true;
-        check();
-    }
+    void connected() { if (!sEnabled) return; connected = true; check(); }
 
     void hostInfo(JSONObject info) {
         if (!sEnabled) return;

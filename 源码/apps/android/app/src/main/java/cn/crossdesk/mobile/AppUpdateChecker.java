@@ -5,10 +5,7 @@ import java.util.function.BiFunction;
 /** Main-thread local-app checks triggered by visits, session endings and manual requests. */
 final class AppUpdateChecker {
     enum Status { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, FAILED }
-    /**
-     * 自托管 PE 版本号带 pe 后缀，上游发布清单永远"更新"，这个检查只会误报。
-     * MainActivity 在 PE 构建里关掉它：不联网、不显示新版本、不显示检查按钮。
-     */
+    /** PE 自托管版：版本号带 pe 后缀，上游清单永远"更新"，这层比较只会误报。 */
     static volatile boolean sEnabled = true;
     private final String currentVersion;
     private final RemoteVersionCheck.Fetcher fetcher;

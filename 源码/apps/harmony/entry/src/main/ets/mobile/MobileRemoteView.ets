@@ -16,8 +16,11 @@ interface WarningObstacle { x: number; y: number; width: number; height: number;
 const mouseBarWidth: number = 140;
 const mouseBarHeight: number = 68;
 const mousePointerLift: number = 24;
+// The arrow paints 21.5 of the SVG viewBox's 48 units.
+const cursorGlyphSize: number = 15 * 48 / 21.5;
 const orbSize: number = 54;
 const orbDragThreshold: number = 10;
+const editGameControlsId: number = 14;
 @Component
 export struct MobileRemoteView {
   @ObjectLink @Watch('stateChanged') state: MobileState;
@@ -32,7 +35,6 @@ export struct MobileRemoteView {
   @State private cursorPixels: image.PixelMap | undefined = undefined;
   private cursorBytes?: ArrayBuffer;
   @State private cursorPixelSize: number = 1;
-  @State private cursorAtNativeSize: boolean = true;
   @State private cursorX: number = 0;
   @State private cursorY: number = 0;
   @State private orbDockedLeft: boolean = false;
@@ -64,6 +66,7 @@ export struct MobileRemoteView {
   @State private keyboardX: number = 8;
   @State private keyboardY: number | undefined = undefined;
   @State private gameActive: boolean = false;
+  @State private editingGameControls: boolean = false;
   @State private gameReset: number = 0;
   @State private mouseTip: TouchPoint = { x: 0, y: 0 };
   @State private mouseBarPosition: TouchPoint = { x: 0, y: mousePointerLift };
@@ -151,6 +154,7 @@ export struct MobileRemoteView {
     const bitmap = this.state.cursorBitmap;
     if (this.cursorBytes !== bitmap?.rgba) {
       this.cursorBytes = bitmap?.rgba;
+      this.cursorPixelSize = bitmap ? 1 / bitmap.scale : 1;
       try {
         this.cursorPixels = bitmap ? image.createPixelMapSync(bitmap.rgba, {
           size: { width: bitmap.width, height: bitmap.height },
@@ -173,12 +177,13 @@ export struct MobileRemoteView {
       }
     }
     const game = !this.state.viewOnly && this.state.ready && this.state.gameMode;
-    const native = !this.state.viewOnly && this.state.ready && !game && this.state.supportsNativeTouch && this.state.nativeTouch;
+    const native = !this.state.viewOnly && this.state.ready && this.state.supportsNativeTouch && this.state.nativeTouch;
     if (game !== this.gameActive || native !== this.nativeTouch ||
         (this.penId >= 0 && this.nativePenStroke !== this.state.supportsNativePen)) {
       this.release(); this.physicalCursor = false; this.hideSystemPointer(false);
       if (native && !this.nativeTouch) this.viewport.constrain();
       this.gameActive = game; this.nativeTouch = native;
+      if (!game) this.editingGameControls = false;
     }
     if (!this.state.ready || this.state.modal) this.stopDeleteRepeat();
     if (!this.state.ready || this.state.modal === 'privacyUnlock') this.shortcutManager = false;
@@ -190,7 +195,6 @@ export struct MobileRemoteView {
       if (this.lastReset !== this.state.viewportReset) { this.viewport.reset(); this.applyViewport(); }
       this.lastReset = this.state.viewportReset; this.lastRelative = this.state.relative;
     }
-    this.updateCursorScale();
     this.touches.relative = this.state.relative;
     if (this.lastWidth !== this.state.width || this.lastHeight !== this.state.height) {
       this.lastWidth = this.state.width; this.lastHeight = this.state.height; this.fit();
@@ -216,7 +220,7 @@ export struct MobileRemoteView {
       this.viewport.constrain();
     }
     this.videoWidth = this.viewport.baseWidth; this.videoHeight = this.viewport.baseHeight; this.zoom = this.viewport.scale;
-    this.videoLeft = this.viewport.baseLeft + this.viewport.offsetX;
+    this.videoLeft = this.viewport.left() + (this.viewport.width() - this.viewport.baseWidth) / 2;
     this.videoTop = this.viewport.top() + (this.viewport.height() - this.viewport.baseHeight) / 2;
     this.updateCursor();
   }
@@ -230,17 +234,18 @@ export struct MobileRemoteView {
     const target = keepVisible ? this.viewport.visiblePointer(preferred) : preferred;
     this.mouse.virtualPointer = target;
     const follows = this.state.mouseBarFollowsPointer;
-    const fixed = keepVisible || this.viewport.fixedPicture;
+    const fixed = keepVisible || !this.viewport.canPanForPointer();
     if (!fixed) this.viewport.fitMouseBar(target.x, target.y, follows ? maxX : this.viewWidth - 1,
       follows ? maxY : this.viewHeight - 1);
     const tipX = this.viewport.left() + target.x * this.viewport.width();
-    const projectedY = this.viewport.topBeforeKeyboardLift() + target.y * this.viewport.height();
+    const projectedY = this.viewport.top() + target.y * this.viewport.height();
     const x = clamp(follows ? tipX : (this.manualMouseBarPosition?.x ?? maxX), 0, maxX);
     const topPadding = follows && !fixed ? mousePointerLift : 0;
     const maxBarY = Math.max(topPadding, this.viewHeight - mouseBarHeight - 8);
     const above = projectedY - height;
     let barY = follows ? projectedY + mousePointerLift : clamp(this.manualMouseBarPosition?.y ?? maxBarY, 0, maxBarY);
-    if (follows && fixed) barY = clamp(barY > maxBarY && above >= 0 ? above : barY, 0, maxBarY);
+    const dockAbove = follows && barY > maxBarY && above >= 0;
+    if (follows) barY = clamp(dockAbove ? above : barY, 0, maxBarY);
     if (this.keyboard) {
       const kb = this.keyboardPosition();
       if (x < kb.x + this.keyboardWidth() && x + mouseBarWidth > kb.x &&
@@ -249,9 +254,11 @@ export struct MobileRemoteView {
           Math.min(maxBarY, kb.y + this.keyboardHeight + 6 + topPadding);
       }
     }
-    if (follows && !fixed) this.viewport.adjustForMouseBar(barY - mousePointerLift - projectedY);
+    if (follows && !fixed) {
+      const desiredTipY = dockAbove ? barY + height : barY - mousePointerLift;
+      this.viewport.adjustForMouseBar(desiredTipY - projectedY);
+    }
     const tipY = this.viewport.top() + target.y * this.viewport.height();
-    if (follows) barY = Math.max(0, barY - this.viewport.keyboardLift());
     if (tipX !== this.mouseTip.x || tipY !== this.mouseTip.y) this.mouseTip = { x: tipX, y: tipY };
     if (x !== this.mouseBarPosition.x || barY !== this.mouseBarPosition.y) this.mouseBarPosition = { x: x, y: barY };
   }
@@ -290,6 +297,23 @@ export struct MobileRemoteView {
     this.penSample(tip, phase, event.pressure, event);
     if (phase === 2) this.penId = -1;
   }
+  private sendGameTap(px: number, py: number): void {
+    if (!this.gameActive || this.nativeTouch || !this.state.supportsNativeTouch || !this.viewport.contains(px,py)) return;
+    const x = this.viewport.x(px), y = this.viewport.y(py);
+    this.viewport.recordPrimaryInput(x,y);
+    this.controller?.touchFrame([[0,0,x,y]]);
+    this.controller?.touchFrame([[0,2,x,y]]);
+  }
+  private forwardNativeTouch(type: TouchType, changes: TouchObject[]): void {
+    if (type === TouchType.Cancel) {
+      if (this.nativeInput.reset()) this.controller?.touchFrame([]);
+      return;
+    }
+    if (!this.nativeTouch || !this.state.supportsNativeTouch) return;
+    const phase = type === TouchType.Down ? 0 : type === TouchType.Up ? 2 : 1;
+    const points = this.nativeInput.frame(changes, phase, this.viewport);
+    if (points.length > 0) this.controller?.touchFrame(points);
+  }
   private touch(event: TouchEvent): void {
     if (event.sourceTool === SourceTool.Pen) { this.penTouch(event); return; }
     if (this.penId >= 0) return;
@@ -297,9 +321,7 @@ export struct MobileRemoteView {
     this.physicalCursor = false; this.hideSystemPointer(false);
     if (this.nativeTouch && this.state.supportsNativeTouch) {
       if (event.type === TouchType.Cancel) { this.release(); return; }
-      const phase = event.type === TouchType.Down ? 0 : event.type === TouchType.Up ? 2 : 1;
-      const points = this.nativeInput.frame(event.changedTouches, phase, this.viewport);
-      if (points.length > 0) this.controller?.touchFrame(points);
+      this.forwardNativeTouch(event.type, event.changedTouches);
       return;
     }
     const kind = event.type === TouchType.Down ? 'down' : event.type === TouchType.Move ? 'move' : event.type === TouchType.Up ? 'up' : 'cancel';
@@ -423,15 +445,15 @@ export struct MobileRemoteView {
     this.wheelHeld = this.barTouches.has(1);
   }
   private action(index: number): void {
-    if (index === 14) this.controller?.setAutoRotate(!this.state.autoRotate);
-    if (index === 13) {
+    if (index === 13) this.controller?.setAutoRotate(!this.state.autoRotate);
+    if (index === 12) {
       this.keyboard = false;
       this.controller?.toggleViewOnly();
       if (this.state.viewOnly) this.menu = '';
     }
     if (index === 0) { this.keyboard = !this.keyboard; this.menu = ''; this.modifiers = []; if (this.keyboard) { this.keyboardX = (this.viewWidth - this.keyboardWidth()) / 2; this.keyboardY = undefined; } }
     if (index === 1) this.controller?.setRelative(!this.state.relative);
-    if (index === 12) this.controller?.setNativeTouch(!this.nativeTouch);
+    if (index === 11) this.controller?.setNativeTouch(!this.nativeTouch);
     if (index === 2) {
       this.release();
       this.controller?.setVirtualMouseVisible(!this.state.virtualMouseVisible);
@@ -440,26 +462,31 @@ export struct MobileRemoteView {
     if (index === 3) { this.state.modal = 'displays'; this.menu = ''; }
     if (index === 4) this.menu = 'video';
     if (index === 5) this.controller?.mute();
+    if (index === 15) this.controller?.toggleMicrophone();
     if (index === 6) this.controller?.chooseFile();
     if (index === 7) this.menu = 'network';
-    if (index === 8) this.controller?.sas();
-    if (index === 9) { this.state.modal = 'clipboard'; this.menu = ''; }
-    if (index === 10) this.controller?.togglePrivacy();
-    if (index === 11 && this.state.ready) {
+    if (index === 8) { this.state.modal = 'clipboard'; this.menu = ''; }
+    if (index === 9) this.controller?.togglePrivacy();
+    if (index === 10 && this.state.ready) {
       this.controller?.release(); this.keyboard = false; this.menu = ''; this.controller?.setGameMode(!this.gameActive);
+    }
+    if (index === editGameControlsId) {
+      this.editingGameControls = true;
+      this.menu = '';
     }
     this.applyViewport();
   }
   private labels(): string[] {
-    return [tr("键盘"), this.state.relative ? tr("相对鼠标") : tr("绝对鼠标"), this.state.virtualMouseVisible ? tr("收起鼠标") : tr("虚拟鼠标"), tr("显示器"), tr("画面设置"), this.state.muted ? tr("静音") : tr("声音"), tr("发送文件"), tr("网络状态"), 'Ctrl+Alt+Del', tr("剪贴板"), this.state.privacyButtonTitle, tr(this.gameActive ? "退出游戏模式" : "游戏模式"), tr("原生触控"), tr("仅观看"), tr("自动旋转屏幕")];
+    return [tr("键盘"), this.state.relative ? tr("相对鼠标") : tr("绝对鼠标"), this.state.virtualMouseVisible ? tr("收起鼠标") : tr("虚拟鼠标"), tr("显示器"), tr("画面设置"), this.state.muted ? tr("静音") : tr("声音"), tr("发送文件"), tr("网络状态"), tr("剪贴板"), this.state.privacyButtonTitle, tr(this.gameActive ? "退出游戏模式" : "游戏模式"), tr("原生触控"), tr("仅观看"), tr("自动旋转屏幕"), tr("编辑游戏按键"),
+      tr(this.state.microphoneSharing ? "停止共享麦克风" : this.state.microphoneRequest ? "连接中…" : "共享麦克风")];
   }
   private controlIds(): number[] {
-    if (this.state.viewOnly) return [13, 3, 14, 4, 5, 7];
-    return [13, 11, 0, 12, 1, 2, 3, 14, 4, 5, 6, 7, 8, 9, 10].filter((index: number) =>
-      (index !== 12 || this.state.supportsNativeTouch && !this.gameActive) &&
-      (!this.nativeTouch || index !== 1) && (index !== 11 || this.state.ready) && (!this.gameActive || index > 2) && (index !== 8 || this.state.platform === 'windows') && (index !== 10 || this.state.privacyVisible));
+    if (this.state.viewOnly) return [12, 3, 13, 4, 5, 7];
+    return [12, 10, editGameControlsId, 0, 11, 1, 2, 3, 13, 4, 5, 15, 6, 7, 8, 9].filter((index: number) =>
+      (index !== 15 || this.state.supportsMicrophone) && (index !== editGameControlsId || this.gameActive) && (index !== 11 || this.state.supportsNativeTouch) &&
+      (!this.nativeTouch || index !== 1) && (index !== 10 || this.state.ready) && (!this.gameActive || index > 2) && (index !== 9 || this.state.privacyVisible));
   }
-  private icons(): string[] { return ['keyboard', 'mouse', 'mouse', 'display', 'sliders', this.state.muted ? 'muted' : 'audio', 'folder', 'chart', 'lock', 'clipboard', this.state.privacyEnabled ? 'eye_off' : 'eye', 'gamepad', 'mouse', 'monitor_eye', 'rotate']; }
+  private icons(): string[] { return ['keyboard', 'mouse', 'mouse', 'display', 'sliders', this.state.muted ? 'muted' : 'audio', 'folder', 'chart', 'clipboard', this.state.privacyEnabled ? 'eye_off' : 'eye', 'gamepad', 'mouse', 'monitor_eye', 'rotate', 'settings', 'microphone']; }
   private columns(): number { return this.viewHeight < 400 && this.viewWidth >= 400 ? 4 : 3; }
   private menuWidth(): number { return Math.max(1, Math.min(this.viewWidth - 16, this.columns() === 4 ? 380 : Math.max(280, Math.min(340, this.viewWidth - 160)))); }
   private menuX(): number { return clamp(this.orbDockedLeft ? this.orbX() + orbSize + 12 : this.orbX() - this.menuWidth() - 12, 8, this.viewWidth - this.menuWidth() - 8); }
@@ -595,7 +622,11 @@ export struct MobileRemoteView {
     if (value === 'copy' || value === 'paste' || value === 'select_all') { this.controller?.shortcut(value === 'copy' ? 67 : value === 'paste' ? 86 : 65); this.modifiers = []; this.shift = false; return; }
     const names = ['space','Enter','Esc','Tab','↑','↓','←','→']; const codes = [32,13,27,9,38,40,37,39];
     let code = names.includes(value) ? codes[names.indexOf(value)] : /^F([1-9]|1[0-2])$/.test(value) ? 111 + Number(value.substring(1)) : 0;
-    if (!code && (this.modifiers.length || this.layoutKeyboard.shortcutHeld())) { const key = asciiKey(this.shift ? value.toUpperCase() : value); code = key & 255; if (key & 256) this.modifiers = [...this.modifiers, 16]; }
+    if (!code && (this.state.platform === 'windows' || this.modifiers.length || this.layoutKeyboard.shortcutHeld())) {
+      const key = asciiKey(this.shift ? value.toUpperCase() : value);
+      code = key & 255;
+      if (key & 256) this.modifiers = [...this.modifiers, 16];
+    }
     if (code) { this.controller?.chord(code, this.modifiers); this.modifiers = []; }
     else this.controller?.text(this.shift ? value.toUpperCase() : value);
     this.shift = false;
@@ -662,11 +693,11 @@ export struct MobileRemoteView {
                     Text(this.labels()[index]).fontSize(10).minFontSize(8).maxFontSize(10).fontColor(MobileTheme.ink).maxLines(2).textAlign(TextAlign.Center)
                   }
                     .height(52).width('100%').justifyContent(FlexAlign.Center)
-                    .backgroundColor((index === 12 && this.nativeTouch || index === 13 && this.state.viewOnly || index === 14 && this.state.autoRotate) ? '#D5E7FF' : '#F0F0F2').borderRadius(10)
-                    .enabled(index !== 10 || this.state.ready && this.state.privacyCanToggle)
-                    .opacity(index === 10 && (!this.state.ready || !this.state.privacyCanToggle) ? 0.45 : 1)
-                    .accessibilitySelected(index === 13 && this.state.viewOnly || index === 12 && this.nativeTouch || index === 10 && this.state.privacyEnabled || index === 14 && this.state.autoRotate)
-                    .accessibilityText(index === 10 ? `${this.labels()[index]}，${this.state.privacyStatus}` : this.labels()[index]).accessibilityLevel('yes').onClick(() => this.action(index))
+                    .backgroundColor((index === 11 && this.nativeTouch || index === 12 && this.state.viewOnly || index === 13 && this.state.autoRotate || index === 15 && this.state.microphoneSharing) ? '#D5E7FF' : '#F0F0F2').borderRadius(10)
+                    .enabled(index !== 9 || this.state.ready && this.state.privacyCanToggle)
+                    .opacity(index === 9 && (!this.state.ready || !this.state.privacyCanToggle) ? 0.45 : 1)
+                    .accessibilitySelected(index === 12 && this.state.viewOnly || index === 11 && this.nativeTouch || index === 9 && this.state.privacyEnabled || index === 13 && this.state.autoRotate || index === 15 && this.state.microphoneSharing)
+                    .accessibilityText(index === 9 ? `${this.labels()[index]}，${this.state.privacyStatus}` : this.labels()[index]).accessibilityLevel('yes').onClick(() => this.action(index))
                 }
               }, (index: number) => index.toString())
             }
@@ -818,7 +849,7 @@ export struct MobileRemoteView {
         .onAreaChange((_old: Area, area: Area) => {
           this.mouseBarGlobal = { x: Number(area.globalPosition.x), y: Number(area.globalPosition.y) };
         })
-        .onDisAppear(() => { this.mouseBarGlobal = undefined; })
+        .onDisAppear(() => { this.release(); this.mouseBarGlobal = undefined; })
         .width('100%').height(20).accessibilityText(tr('拖动虚拟鼠标'))
         .gesture(PanGesture().onActionStart((event: GestureEvent) => {
           this.handleOffset = { x: 0, y: 0 };
@@ -854,25 +885,11 @@ export struct MobileRemoteView {
       this.Cursor(true)
     }
   }
-  private updateCursorScale(): void {
-    const bitmap = this.state.cursorBitmap;
-    if (!bitmap) return;
-    const display = this.state.displays[this.state.selectedDisplay];
-    const width = (display?.right ?? 0) - (display?.left ?? 0);
-    const height = (display?.bottom ?? 0) - (display?.top ?? 0);
-    const hasDisplay = width > 0 && height > 0;
-    // The surface is measured in vp. Use the unzoomed desktop fit and cap at one physical pixel.
-    const fit = Math.min(this.viewWidth / (hasDisplay ? width : this.state.width),
-      this.viewHeight / (hasDisplay ? height : this.state.height)) / bitmap.scale;
-    const native = this.getUIContext().px2vp(1);
-    this.cursorPixelSize = Math.min(fit, native);
-    this.cursorAtNativeSize = native <= fit;
-  }
   @Builder
   Cursor(virtualMouse: boolean) {
     if (this.cursorPixels && this.state.cursorBitmap) {
       Image(this.cursorPixels).objectFit(ImageFit.Fill)
-        .interpolation(this.cursorAtNativeSize ? ImageInterpolation.None : ImageInterpolation.High)
+        .interpolation(ImageInterpolation.High)
         .width(this.state.cursorBitmap.width * this.cursorPixelSize)
         .height(this.state.cursorBitmap.height * this.cursorPixelSize)
         .position({ x: (virtualMouse ? this.mouseTip.x : this.cursorX) - this.state.cursorBitmap.hotX * this.cursorPixelSize,
@@ -880,9 +897,9 @@ export struct MobileRemoteView {
         .draggable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
     } else {
       Image($rawfile(`cursors/${this.state.cursorShape}.svg`)).syncLoad(true)
-        .width(virtualMouse ? 48 : 38).height(virtualMouse ? 48 : 38)
-        .position({ x: virtualMouse ? this.mouseTip.x - 24 : this.cursorX - 19,
-                    y: virtualMouse ? this.mouseTip.y - 24 : this.cursorY - 19 })
+        .width(cursorGlyphSize).height(cursorGlyphSize)
+        .position({ x: (virtualMouse ? this.mouseTip.x : this.cursorX) - cursorGlyphSize / 2,
+                    y: (virtualMouse ? this.mouseTip.y : this.cursorY) - cursorGlyphSize / 2 })
         .draggable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
     }
   }
@@ -912,7 +929,8 @@ export struct MobileRemoteView {
         }.padding(20).constraintSize({ minWidth: 200 }).backgroundColor('#B0202024').borderRadius(14)
           .position({ x: (this.viewWidth - 200) / 2, y: (this.viewHeight - 104) / 2 }).hitTestBehavior(HitTestMode.None)
       }
-      Column() {}.width('100%').height('100%').id('remoteKeyboardSurface').focusable(!this.shortcutManager).enabled(!this.shortcutManager).defaultFocus(true)
+      Text('').width('100%').height('100%').id('remoteKeyboardSurface').focusOnTouch(true)
+        .focusable(!this.shortcutManager).enabled(!this.shortcutManager).defaultFocus(true)
         .onTouch((e: TouchEvent) => { if (!this.gameActive) this.touch(e); }).onMouse((e: MouseEvent) => { if (!this.gameActive) this.physicalMouse(e); })
         .onHover((inside: boolean) => { if (!inside) this.hideSystemPointer(false); })
         .onHoverMove((event: HoverEvent) => {
@@ -930,7 +948,7 @@ export struct MobileRemoteView {
           this.mouse.scroll(event.getHorizontalAxisValue(), true);
         })
         .onFocus(() => { this.surfaceFocused = true; this.updateKeyboardFocus(); })
-        .onKeyPreIme((e: KeyEvent) => this.layoutKeyboard.preIme(e))
+        .onKeyPreIme((e: KeyEvent) => this.layoutKeyboard.preIme(e, this.state.platform === 'windows'))
         .onKeyEvent((e: KeyEvent) => {
           if (e.keyCode === KeyCode.KEYCODE_BACK || this.shortcutManager || this.menu || this.state.modal || this.state.viewOnly) return false;
           if (e.type !== KeyType.Down && e.type !== KeyType.Up) return false;
@@ -941,17 +959,21 @@ export struct MobileRemoteView {
         .accessibilityText(tr("远程桌面：轻触点击、长按或双指轻点右键、双指捏合缩放、放大后双指拖动画面，原始比例下双指滚动"))
       if (this.gameActive) {
         if (!this.menu && !this.state.modal && this.state.hasFrame) {
-          MobileGamePad({ controller: this.controller, viewWidth: this.viewWidth, viewHeight: this.viewHeight, resetRevision: this.gameReset })
+          MobileGamePad({ controller: this.controller, viewWidth: this.viewWidth, viewHeight: this.viewHeight,
+            editing: $editingGameControls,
+            resetRevision: this.gameReset, nativeTouch: this.nativeTouch, supportsNativeTouch: this.state.supportsNativeTouch,
+            onGameTap: (x: number, y: number) => this.sendGameTap(x,y),
+            onNativeTouch: (type: TouchType, changes: TouchObject[]) => this.forwardNativeTouch(type, changes) })
         }
       }
       if (!this.state.viewOnly && this.state.hasFrame && this.state.cursorShape !== 1 && (!this.gameActive || !this.state.supportsRelativeMouse) &&
-        (this.physicalCursor || (!this.nativeTouch && !this.showMouseBar()))) {
+        (this.physicalCursor || this.gameActive || (!this.nativeTouch && !this.showMouseBar()))) {
         this.Cursor(false)
       }
       if (this.state.ready && this.state.privacyWarning) { this.PrivacyWarning() }
       if (this.menu) { Column() {}.width('100%').height('100%').onClick(() => this.menu = '') }
       if (this.keyboard) { this.Keyboard() }
-      if (this.showMouseBar()) { this.MouseBar() }
+      if (!this.menu && this.showMouseBar()) { this.MouseBar() }
       if (this.menu) { this.Menu() }
       Stack() {
         Stack() {
@@ -977,7 +999,7 @@ export struct MobileRemoteView {
       })
       .onAreaChange((_old: Area, next: Area) => {
         this.viewGlobal = { x: Number(next.globalPosition.x), y: Number(next.globalPosition.y) };
-        this.release(); this.viewWidth = Number(next.width); this.viewHeight = Number(next.height); this.fit(); this.updateCursorScale();
+        this.release(); this.viewWidth = Number(next.width); this.viewHeight = Number(next.height); this.fit();
         if (this.orbDragX !== undefined) this.orbDragX = clamp(this.orbDragX, 0, this.viewWidth - orbSize);
         this.orbY = clamp(this.orbY, 8, this.viewHeight - orbSize - 8);
         this.keyboardX = clamp(this.keyboardX, 8, this.viewWidth - this.keyboardWidth() - 8);

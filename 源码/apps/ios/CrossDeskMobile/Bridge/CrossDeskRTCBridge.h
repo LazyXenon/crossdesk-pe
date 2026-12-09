@@ -12,6 +12,7 @@ typedef NS_ENUM(NSInteger, CrossDeskSignalState) {
   CrossDeskSignalStateServerClosed,
   CrossDeskSignalStateTLSCertificateError,
   CrossDeskSignalStateCredentialUnavailable,
+  CrossDeskSignalStateServerRestarting,
 };
 
 typedef NS_ENUM(NSInteger, CrossDeskConnectionState) {
@@ -24,6 +25,7 @@ typedef NS_ENUM(NSInteger, CrossDeskConnectionState) {
   CrossDeskConnectionStateIncorrectPassword,
   CrossDeskConnectionStateNoSuchID,
   CrossDeskConnectionStateRemoteUnavailable,
+  CrossDeskConnectionStateProxyRelayUnavailable,
 };
 
 typedef NS_ENUM(NSInteger, CrossDeskPointerAction) {
@@ -99,7 +101,10 @@ typedef struct {
      supportsTextInput:(BOOL)supportsTextInput
  supportsRelativeMouse:(BOOL)supportsRelativeMouse
    supportsNativeTouch:(BOOL)supportsNativeTouch
-     supportsNativePen:(BOOL)supportsNativePen;
+     supportsNativePen:(BOOL)supportsNativePen
+    supportsMicrophone:(BOOL)supportsMicrophone;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge microphoneRequest:(uint32_t)request
+          sharing:(BOOL)sharing error:(NSString *)error;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveVideoSettingsQuality:(NSInteger)quality
                         frameRate:(NSInteger)frameRate
@@ -128,8 +133,6 @@ typedef struct {
               visualOffsetX:(float)visualOffsetX
               visualOffsetY:(float)visualOffsetY
                displayIndex:(NSInteger)displayIndex;
-- (void)rtcBridge:(CrossDeskRTCBridge *)bridge
-    didReceiveAudioPCM:(NSData *)pcmData;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveClipboardText:(NSString *)text;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
@@ -162,11 +165,17 @@ typedef struct {
 /// All MiniRTC ownership and calls are serialized internally. Delegate methods
 /// are delivered on the main queue so SwiftUI never touches callback threads.
 @interface CrossDeskRTCBridge : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+/// Delivers owned PCM on the player's serial queue, independently of UI delegates.
+- (instancetype)initWithAudioQueue:(dispatch_queue_t)queue
+                      audioHandler:(void (^)(NSData *pcm, NSTimeInterval receivedAt))handler;
 @property(nonatomic) BOOL viewOnly;
 + (NSString *)gameLayout:(NSString *)request NS_SWIFT_NAME(gameLayout(_:));
++ (NSString *)diagnosticReport:(NSString *)host port:(NSInteger)port lastFailure:(BOOL)failure
+    NS_SWIFT_NAME(diagnosticReport(_:port:lastFailure:));
 + (NSString *)historyEndpoint:(NSString *)host port:(NSInteger)port NS_SWIFT_NAME(historyEndpoint(_:port:));
 + (BOOL)isDomainEndpoint:(NSString *)input NS_SWIFT_NAME(isDomainEndpoint(_:));
-+ (nullable NSString *)normalizedProxy:(NSString *)input NS_SWIFT_NAME(normalizedProxy(_:));
++ (nullable NSString *)normalizedProxy:(NSString *)input full:(BOOL)full NS_SWIFT_NAME(normalizedProxy(_:full:));
 + (nullable NSString *)directEndpoint:(NSString *)input NS_SWIFT_NAME(directEndpoint(_:));
 + (nullable NSDictionary<NSString *, NSString *> *)deviceTrustInfoForDeviceID:(NSString *)deviceID;
 
@@ -179,7 +188,7 @@ typedef struct {
 
 - (void)configureWithSignalHost:(NSString *)host
                      signalPort:(NSInteger)signalPort
-                          proxy:(NSString *)proxy;
+                          proxy:(NSString *)proxy full:(BOOL)full;
 - (void)setVideoAdaptationPolicy:(CrossDeskVideoAdaptationPolicy)policy;
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
@@ -227,6 +236,8 @@ typedef struct {
 - (void)sendText:(NSString *)text;
 - (void)sendCommittedText:(NSString *)text;
 - (void)switchToDisplay:(NSInteger)displayIndex;
++ (BOOL)activatePlaybackAudio;
+- (void)setMicrophoneRequest:(uint32_t)request windows:(BOOL)windows;
 - (void)setAudioEnabled:(BOOL)enabled;
 - (void)sendClipboardText:(NSString *)text;
 - (void)sendFileAtURL:(NSURL *)fileURL;

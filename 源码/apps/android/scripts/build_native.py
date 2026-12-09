@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """Build the native controller in isolation from desktop and iOS caches."""
 import argparse
-try:
-    import fcntl
-except ImportError:  # Windows 没有 fcntl，改用 msvcrt
-    fcntl = None
-    import msvcrt
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -65,13 +61,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / 'build.lock').open('w') as lock:
-        if fcntl is not None:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        else:
-            lock.write('1')
-            lock.flush()
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            except OSError:
-                pass
+        fcntl.flock(lock, fcntl.LOCK_EX)
         main(configure_only=args.configure_only)

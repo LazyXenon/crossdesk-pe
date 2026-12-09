@@ -1,15 +1,15 @@
 #include "ws_client.h"
+#include "crossdesk_root_ca.h"
 
 // Platform-specific TLS certificate support for WsClient.
 
 #include <openssl/err.h>
 #include <openssl/x509.h>
-#include <openssl/x509v3.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
+#include <openssl/x509v3.h>
 
 #ifdef _WIN32
-#include "crossdesk_root_ca_generated.h"
 #include <wincrypt.h>
 #include <windows.h>
 #endif
@@ -20,9 +20,6 @@
 #include <TargetConditionals.h>
 #endif
 
-#include <cstdio>
-#include <cstdlib>
-#include <string>
 #include <vector>
 #if defined(__ANDROID__)
 #include <cstdlib>
@@ -94,10 +91,6 @@ int LoadWindowsCertificateStore(X509_STORE* store, DWORD location_flag,
   return imported_count;
 }
 
-// 前置声明：实现在匿名命名空间末尾
-bool AddOptionalCrossDeskRootCa(X509_STORE* store);
-
-bool AddEmbeddedRootCa(X509_STORE* store);
 bool LoadWindowsRootCertificates(SSL_CTX* ssl_ctx) {
   if (!ssl_ctx) {
     return false;
@@ -135,13 +128,6 @@ bool LoadWindowsRootCertificates(SSL_CTX* ssl_ctx) {
     total_count += LoadWindowsCertificateStore(store, location.flag, L"CA",
                                                location.name, true);
   }
-
-  // 可选：加载 exe 目录里的自签根证书（没有该文件就跳过）
-  if (AddEmbeddedRootCa(store)) {
-    LOG_INFO("Loaded embedded CrossDesk root CA");
-  }
-
-  AddOptionalCrossDeskRootCa(store);
 
   return total_count > 0;
 }
@@ -439,117 +425,50 @@ bool IsTrustError(int error) {
          error == X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE;
 }
 
-
-#ifdef _WIN32
-// 取当前 exe 所在目录（UTF-8）；失败返回空串
-std::string ExecutableDirectory() {
-  wchar_t buffer[MAX_PATH] = {};
-  const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-  if (length == 0 || length >= MAX_PATH) {
-    return std::string();
-  }
-  const std::wstring path(buffer, length);
-  const size_t slash = path.find_last_of(L"\\/");
-  if (slash == std::wstring::npos) {
-    return std::string();
-  }
-  const std::wstring dir = path.substr(0, slash);
-  const int utf8_len = WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), -1, nullptr, 0, nullptr, nullptr);
-  if (utf8_len <= 1) {
-    return std::string();
-  }
-  std::string dir_utf8(static_cast<size_t>(utf8_len - 1), 0);
-  WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), -1, &dir_utf8[0], utf8_len, nullptr, nullptr);
-  return dir_utf8;
-}
-#endif
-
-// 读取 PEM 证书文件并加入信任库；失败只返回 false，不打印错误
-bool AddRootCaFile(X509_STORE* store, const char* path) {
-  if (!store || !path || !*path) {
-    return false;
-  }
-  FILE* file = std::fopen(path, "rb");
-  if (!file) {
-    return false;
-  }
-  X509* cert = PEM_read_X509(file, nullptr, nullptr, nullptr);
-  std::fclose(file);
-  if (!cert) {
-    ERR_clear_error();
-    return false;
-  }
-  const int added = X509_STORE_add_cert(store, cert);
-  X509_free(cert);
-  if (added != 1) {
-    ERR_clear_error();
-  }
-  return added == 1;
-}
-
-// 可选加载用户自签根证书：exe 同目录 / certs 子目录 / 环境变量 CROSSDESK_ROOT_CA。
-// 文件不存在就直接跳过，系统信任库照常工作，自托管配置也不受影响。
-bool AddOptionalCrossDeskRootCa(X509_STORE* store) {
-  if (!store) {
-    return false;
-  }
-  std::vector<std::string> candidates;
-  const char* from_env = std::getenv("CROSSDESK_ROOT_CA");
-  if (from_env && *from_env) {
-    candidates.emplace_back(from_env);
-  }
-#ifdef _WIN32
-  const std::string exe_dir = ExecutableDirectory();
-  if (!exe_dir.empty()) {
-    candidates.push_back(exe_dir + "\\api.crossdesk.cn_root.crt");
-    candidates.push_back(exe_dir + "\\certs\\api.crossdesk.cn_root.crt");
-  }
-#else
-  candidates.emplace_back("./api.crossdesk.cn_root.crt");
-  candidates.emplace_back("./certs/api.crossdesk.cn_root.crt");
-#endif
-  for (const auto& candidate : candidates) {
-    if (AddRootCaFile(store, candidate.c_str())) {
-      LOG_INFO("Loaded user root CA from {}", candidate);
-      return true;
-    }
-  }
-  LOG_DEBUG("No user root CA file found; using system trust store only");
-  return false;
-}
-
-
-#ifdef _WIN32
-// Add the private server CA to the existing Windows trust store for this connection.
-bool AddEmbeddedRootCa(X509_STORE* store) {
-  if (!store) {
-    return false;
-  }
-  BIO* bio = BIO_new_mem_buf(kCrossDeskEmbeddedRootCaPem, -1);
-  if (!bio) {
-    return false;
-  }
-  X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
-  BIO_free(bio);
-  if (!cert) {
-    ERR_clear_error();
-    return false;
-  }
-  const int added = X509_STORE_add_cert(store, cert);
-  X509_free(cert);
-  if (added != 1) {
-    ERR_clear_error();
-  }
-  return added == 1;
-}
-#endif
-
 }  // namespace
+
+void* WsClient::CreateTurnTlsContext() {
+  auto ctx = SSL_CTX_new(TLS_client_method());
+  if (!ctx) return nullptr;
+  try {
+    LoadTlsSystemRootCertificates(ctx);
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, [](int verified, X509_STORE_CTX* store) -> int {
+      if (verified) return 1;
+      auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+      const char* name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+      return name && VerifyTlsWithSystemTrust(store, std::string("wss://") + name);
+    });
+#endif
+    return ctx;
+  } catch (...) {
+    SSL_CTX_free(ctx);
+    return nullptr;
+  }
+}
 
 void WsClient::LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx) {
   if (!ssl_ctx) {
     LOG_WARN("Unable to load system certificates: no SSL context");
     return;
+  }
+
+  // PE self-hosted build: trust the compiled-in CrossDesk root CA in addition
+  // to the platform store, so a privately issued server certificate verifies.
+  {
+    X509_STORE* store = SSL_CTX_get_cert_store(ssl_ctx);
+    BIO* bio = BIO_new_mem_buf(kCrossDeskEmbeddedRootCa,
+                               static_cast<int>(sizeof(kCrossDeskEmbeddedRootCa) - 1));
+    X509* cert = bio ? PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
+    if (cert != nullptr && store != nullptr &&
+        X509_STORE_add_cert(store, cert) == 1) {
+      LOG_INFO("Loaded embedded CrossDesk root CA");
+    } else {
+      LOG_WARN("Unable to load embedded CrossDesk root CA");
+      ERR_clear_error();
+    }
+    if (cert != nullptr) X509_free(cert);
+    if (bio != nullptr) BIO_free(bio);
   }
 
 #ifdef _WIN32
