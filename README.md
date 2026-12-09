@@ -1,6 +1,6 @@
 ﻿# CrossDesk PE
 
-这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.8pe`。项目提供 Windows x64 安装程序和 Android arm64 客户端，两份产物读同一张配置表、连同一台信令服务器。
+这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.9pe`。项目提供 Windows x64 安装程序和 Android arm64 客户端，两份产物读同一张配置表、连同一台信令服务器。
 
 ## 上手顺序
 
