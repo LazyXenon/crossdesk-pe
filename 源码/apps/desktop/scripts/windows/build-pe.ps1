@@ -13,7 +13,7 @@ if ($hostName.Length -gt 253 -or $hostName -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-
 }
 $port = 0
 if (![int]::TryParse([string]$portValue, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { throw 'Port must be an integer from 1 to 65535.' }
-if ($version -notmatch '^(\d{1,5})\.(\d{1,5})\.(\d{1,5})pe$') { throw 'Version must look like 1.7.8pe.' }
+if ($version -notmatch '^(\d{1,5})\.(\d{1,5})\.(\d{1,5})pe$') { throw 'Version must look like 1.7.9pe.' }
 $parts = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], 0)
 if ($parts | Where-Object { $_ -gt 65535 }) { throw 'Each version number must be at most 65535.' }
 $numeric = $parts -join '.'
@@ -64,7 +64,7 @@ try {
     # 想改位置就设 CROSSDESK_PE_BUILDDIR。
     $buildDir = if ($env:CROSSDESK_PE_BUILDDIR) { $env:CROSSDESK_PE_BUILDDIR } else { Join-Path $env:LOCALAPPDATA 'crossdesk-pe-buildcache\windows' }
     New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-    & $xmake f -p windows -a x64 -m release "--builddir=$buildDir" --CROSSDESK_PORTABLE=false --USE_CUDA=false --CROSSDESK_BUILD_DESKTOP=true --CROSSDESK_BUILD_CLI=false "--CROSSDESK_VERSION=$version" "--CROSSDESK_PE_HOST=$hostName" "--CROSSDESK_PE_PORT=$port" "--CROSSDESK_PE_ROOT_CA=$certificate" -y
+    & $xmake f -p windows -a x64 -m release "--builddir=$buildDir" --CROSSDESK_PORTABLE=false --USE_CUDA=false --CROSSDESK_BUILD_DESKTOP=true --CROSSDESK_BUILD_CLI=false "--CROSSDESK_VERSION=$version" "--CROSSDESK_PE_SERVER_HOST=$hostName" "--CROSSDESK_PE_SERVER_PORT=$port" -y
     if ($LASTEXITCODE) { throw "xmake configuration failed ($LASTEXITCODE)." }
     & $xmake b -y crossdesk
     if ($LASTEXITCODE) { throw "CrossDesk build failed ($LASTEXITCODE)." }

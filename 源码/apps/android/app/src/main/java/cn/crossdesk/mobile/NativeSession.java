@@ -254,7 +254,7 @@ final class NativeSession implements AutoCloseable {
         }
         // PE self-hosted build: append the packaged CrossDesk root CA so the
         // privately issued signaling certificate verifies on device.
-        try (java.io.InputStream extra = context.getAssets().open("pe_root_ca.pem")) {
+        try (java.io.InputStream extra = context.getAssets().open("pe-root-ca.pem")) {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = extra.read(buffer)) > 0) {

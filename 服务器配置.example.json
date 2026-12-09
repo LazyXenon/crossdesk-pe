@@ -2,5 +2,5 @@
   "域名": "crossdesk.example.com",
   "端口": 9099,
   "根证书": "源码/证书/api.crossdesk.cn_root.crt",
-  "版本": "1.7.8pe"
+  "版本": "1.7.9pe"
 }
