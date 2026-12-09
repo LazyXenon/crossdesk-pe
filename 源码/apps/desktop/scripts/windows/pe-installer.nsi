@@ -93,6 +93,27 @@ VIAddVersionKey "LegalCopyright" "CrossDesk contributors; local build by CrossDe
     Quit
 !macroend
 
+; 安装时顺带准备驱动；失败不阻断主程序安装（与上游行为一致）。
+!macro PreparePeDriver NAME ARG
+    DetailPrint "正在准备 ${NAME}"
+    ClearErrors
+    ExecWait '"$INSTDIR\CrossDesk.exe" ${ARG}' $R3
+    ${If} ${Errors}
+        StrCpy $R3 1603
+    ${EndIf}
+    ${If} $R3 == 0
+        DetailPrint "${NAME} 已就绪。"
+    ${ElseIf} $R3 == 3010
+        DetailPrint "${NAME} 已安装，需重启完成设备初始化。"
+    ${ElseIf} $R3 == 3017
+        DetailPrint "${NAME} 旧驱动仍在卸载，本次跳过。"
+    ${ElseIf} $R3 == 740
+        DetailPrint "${NAME} 需要管理员权限，已跳过。"
+    ${Else}
+        DetailPrint "${NAME} 准备返回 $R3（不影响主程序安装）。"
+    ${EndIf}
+!macroend
+
 Function .onInit
     ${IfNot} ${RunningX64}
         !insertmacro Fail "此安装包仅用于 64 位 Windows。" 1
@@ -265,6 +286,8 @@ Section
     File "${PAYLOAD}\slint_cpp.dll"
     File "${PAYLOAD}\wgc_plugin.dll"
     File /r "${PAYLOAD}\usbmmidd_v2"
+    ; VB-CABLE 虚拟声卡驱动包：应用在“接收远端麦克风”时读同目录的这个 zip
+    File "${PAYLOAD}\VBCABLE_Driver_Pack46.zip"
     File "${LICENSE_FILE}"
     ${If} ${Errors}
         !insertmacro Fail "程序文件未写完整。请关闭旧程序并检查磁盘空间。" 6
@@ -287,6 +310,9 @@ Section
     ${OrIf} $0 != 0
         !insertmacro Fail "Windows 服务未完成注册或启动。请重试安装；如仍失败，请查看 CrossDesk 日志。" 8
     ${EndIf}
+    ; 先装驱动：安装器已是管理员，CLI 会静默装好 VB-CABLE 与虚拟显示驱动。
+    !insertmacro PreparePeDriver "Amyuni 虚拟显示" "--install-display-driver"
+    !insertmacro PreparePeDriver "VB-CABLE 虚拟声卡" "--install-audio-driver"
     CreateShortCut "$DESKTOP\CrossDesk PE.lnk" "$INSTDIR\CrossDesk.exe"
     CreateShortCut "$SMPROGRAMS\CrossDesk PE.lnk" "$INSTDIR\CrossDesk.exe"
     ; 换了安装位置：新版已经就绪、服务也指向新目录，这时再清旧目录。
@@ -302,6 +328,7 @@ Section
         Delete "$8\LICENSE"
         Delete "$8\卸载.exe"
         RMDir /r "$8\usbmmidd_v2"
+        Delete "$8\VBCABLE_Driver_Pack46.zip"
         RMDir "$8"
     ${EndIf}
     ; Ask the interactive Explorer to open the installed app, not an elevated
@@ -373,6 +400,7 @@ Section "Uninstall"
     Delete "$INSTDIR\crossdesk_privacy_window.dll"
     Delete "$INSTDIR\slint_cpp.dll"
     Delete "$INSTDIR\wgc_plugin.dll"
+    Delete "$INSTDIR\VBCABLE_Driver_Pack46.zip"
     Delete "$INSTDIR\LICENSE"
     RMDir /r "$INSTDIR\usbmmidd_v2"
     Delete "$INSTDIR\卸载.exe"
