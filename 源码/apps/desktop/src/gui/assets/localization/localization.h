@@ -56,8 +56,14 @@ using TranslationTable = std::unordered_map<std::string, std::vector<std::string
 inline const TranslationTable& LiteralTable() {
   static const TranslationTable table = [] {
     TranslationTable result;
-    for (const auto& row : kTranslationRows)
-      result.emplace(row.key, std::vector<std::string>(std::begin(row.text), std::end(row.text)));
+    for (const auto& row : kTranslationRows) {
+      std::vector<std::string> values;
+      values.reserve(kSystemLanguage);
+      for (const char* text : row.text) {
+        values.emplace_back(text ? text : "");
+      }
+      result.emplace(row.key, std::move(values));
+    }
     return result;
   }();
   return table;
