@@ -1,4 +1,4 @@
-﻿Unicode true
+Unicode true
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
@@ -74,12 +74,15 @@ SetCompressor /SOLID lzma
 !include "nsDialogs.nsh"
 !define MUI_ABORTWARNING
 Var MaintenanceUninstall
+Var PurgeCheckbox
+Var PurgeLocalData
 ; 安装位置可选，但服务由 LocalSystem 运行，因此拒绝普通用户可写的目录。
 !insertmacro MUI_PAGE_DIRECTORY
 ; Fresh installations skip maintenance; /S retains unattended repair.
 Page custom MaintenancePage MaintenanceLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.DataPage un.LeaveDataPage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
@@ -95,6 +98,24 @@ VIAddVersionKey "LegalCopyright" "CrossDesk contributors; local build by CrossDe
     SetErrorLevel ${CODE}
     Quit
 !macroend
+
+Function un.DataPage
+    !insertmacro MUI_HEADER_TEXT "卸载 CrossDesk PE" "默认保留本地数据，供重新安装时使用。"
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateCheckbox} 0 4u 100% 14u "同时删除 CrossDesk PE 本地数据"
+    Pop $PurgeCheckbox
+    ${NSD_CreateLabel} 12u 23u 94% 42u "删除本机设备 ID、保存的密码、可信设备、当前用户的设置和连接记录，以及应用和服务日志。删除后无法恢复。"
+    Pop $0
+    nsDialogs::Show
+FunctionEnd
+
+Function un.LeaveDataPage
+    ${NSD_GetState} $PurgeCheckbox $PurgeLocalData
+FunctionEnd
 
 ; 安装时顺带准备驱动；失败不阻断主程序安装（与上游行为一致）。
 !macro PreparePeDriver NAME ARG
@@ -410,6 +431,17 @@ Section "Uninstall"
     DeleteRegKey HKLM "${UNLOCK_COM}"
     Delete /REBOOTOK "$SYSDIR\crossdesk_unlock.dll"
     ${EnableX64FSRedirection}
+    ; 勾选时彻底清除本地数据（CLI 由应用自身实现，含设备 ID/密码/记录/日志）
+    ${If} $PurgeLocalData == ${BST_CHECKED}
+        ClearErrors
+        ExecWait '"$INSTDIR\CrossDesk.exe" --purge-local-data' $0
+        ${If} ${Errors}
+        ${OrIf} $0 != 0
+            MessageBox MB_ICONSTOP|MB_OK "未能清除全部 CrossDesk PE 数据。请关闭占用这些文件的程序，然后重新运行卸载。" /SD IDOK
+            SetErrorLevel 1
+            Quit
+        ${EndIf}
+    ${EndIf}
     Call un.CleanRegistry
     Delete "$DESKTOP\CrossDesk PE.lnk"
     Delete "$SMPROGRAMS\CrossDesk PE.lnk"
@@ -460,4 +492,8 @@ Function un.CleanRegistry
         ${EndIf}
     ${EndIf}
     DeleteRegKey /ifempty HKCU "Software\CrossDesk"
+    ${If} $PurgeLocalData == ${BST_CHECKED}
+        DeleteRegKey HKCU "Software\CrossDesk"
+        DeleteRegKey HKLM "Software\CrossDesk"
+    ${EndIf}
 FunctionEnd
