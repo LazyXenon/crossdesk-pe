@@ -4454,13 +4454,23 @@ void GuiApplication::UpdateLocalization() {
   const auto& locale = localization::GetSupportedLanguages()[language].code;
 #if _WIN32
   ConfigureWindowsSlintFontFallback(locale);
+#if defined(CROSSDESK_PE_HOST)
+  // PE: plain HKCU Run entry; always user-toggleable, no elevation needed.
+  const bool available = true;
+#else
   const bool available = SupportsServiceAutostart();
+#endif
   for (const auto& main : {ui_->main, ui_->wall}) {
     main->set_service_autostart_platform(true);
     main->set_autostart_available(available);
+#if defined(CROSSDESK_PE_HOST)
+    main->set_service_autostart_hint(UiText(localization::Literal(
+        "开机自启会在登录后自动启动 CrossDesk，可随时在此开关。", language)));
+#else
     main->set_service_autostart_hint(UiText(localization::Literal(available
         ? "开机后无需登录即可连接；登录后继续使用同一 ID、密码和完整功能。建议为无人值守设备开启“连接断开后锁屏”。"
         : "开机自启需要安装版 Release；便携版和 Debug 不支持无人值守服务。", language)));
+#endif
   }
 #endif
   about::SetInstalledReleaseNotes(ui_->main, locale);
