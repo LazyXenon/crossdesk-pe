@@ -60,6 +60,9 @@ ${UnStrStr}
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\CrossDeskPE"
 !define OFFICIAL "Software\Microsoft\Windows\CurrentVersion\Uninstall\CrossDesk"
 !define SERVICE "SYSTEM\CurrentControlSet\Services\CrossDeskService"
+!define UNLOCK_CLSID "{FBEC31A3-7425-4EB0-9A95-C0F61B79CF3A}"
+!define UNLOCK_PROVIDER "Software\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${UNLOCK_CLSID}"
+!define UNLOCK_COM "Software\Classes\CLSID\${UNLOCK_CLSID}"
 
 Name "${PRODUCT} ${VERSION}"
 OutFile "${OUTPUT}"
@@ -292,6 +295,16 @@ Section
     ${If} ${Errors}
         !insertmacro Fail "程序文件未写完整。请关闭旧程序并检查磁盘空间。" 6
     ${EndIf}
+    ; 连接时解锁：LogonUI 需要从系统目录加载该凭据提供程序，必须注册 64 位 CLSID。
+    SetRegView 64
+    ${DisableX64FSRedirection}
+    SetOutPath "$SYSDIR"
+    File "${PAYLOAD}\crossdesk_unlock.dll"
+    SetOutPath "$INSTDIR"
+    WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "" "$SYSDIR\crossdesk_unlock.dll"
+    WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "ThreadingModel" "Apartment"
+    WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "CrossDesk"
+    ${EnableX64FSRedirection}
     ; Write ownership and uninstall information before starting the service so a
     ; failed registration can be repaired by running the same installer again.
     WriteUninstaller "$INSTDIR\卸载.exe"
@@ -390,6 +403,13 @@ Section "Uninstall"
         StrCpy $5 1
     ${EndIf}
 
+    ; 注销连接时解锁的凭据提供程序
+    SetRegView 64
+    ${DisableX64FSRedirection}
+    DeleteRegKey HKLM "${UNLOCK_PROVIDER}"
+    DeleteRegKey HKLM "${UNLOCK_COM}"
+    Delete /REBOOTOK "$SYSDIR\crossdesk_unlock.dll"
+    ${EnableX64FSRedirection}
     Call un.CleanRegistry
     Delete "$DESKTOP\CrossDesk PE.lnk"
     Delete "$SMPROGRAMS\CrossDesk PE.lnk"
