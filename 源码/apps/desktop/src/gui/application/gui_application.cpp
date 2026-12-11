@@ -2345,6 +2345,9 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_autostart_enabled(enable_autostart_);
 #if defined(__OHOS__)
   main->set_autostart_system_managed(true);
+#else
+  // PE: Windows autostart is a normal on/off toggle backed by the logon task.
+  main->set_autostart_system_managed(false);
 #endif
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
@@ -4788,13 +4791,23 @@ void GuiApplication::UpdateLocalization() {
   const auto& locale = localization::GetSupportedLanguages()[language].code;
 #if _WIN32
   ConfigureWindowsSlintFontFallback(locale);
+#if defined(CROSSDESK_PE_HOST)
+  // PE: the logon task is always available to an installed release build.
+  const bool available = true;
+#else
   const bool available = SupportsServiceAutostart();
+#endif
   for (const auto& main : {ui_->main, ui_->wall}) {
     main->set_service_autostart_platform(true);
     main->set_autostart_available(available);
+#if defined(CROSSDESK_PE_HOST)
+    main->set_service_autostart_hint(UiText(localization::Literal(
+        "开启后每次登录 Windows 会自动启动 CrossDesk，可随时在此关闭。", language)));
+#else
     main->set_service_autostart_hint(UiText(localization::Literal(available
         ? "开机后无需登录即可连接；登录后继续使用同一 ID、密码和完整功能。建议为无人值守设备开启“连接断开后锁屏”。"
         : "开机自启需要安装版 Release；便携版和 Debug 不支持无人值守服务。", language)));
+#endif
   }
 #endif
   about::SetInstalledReleaseNotes(ui_->main, locale);

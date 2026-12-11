@@ -865,6 +865,26 @@ bool ConfigCenter::MigrateAutostartFromFile(const std::string& config_path,
 int ConfigCenter::SetAutostart(bool enabled, std::string& error,
                                const std::function<bool(std::string&)>& attach_gui) {
   error.clear();
+#if defined(CROSSDESK_PE_HOST)
+  // PE: the logon task with highest privileges is what makes the app start
+  // silently at sign-in. This process is already elevated because the release
+  // manifest requires administrator, so no extra prompt is needed here.
+  (void)attach_gui;
+  const std::string executable = platform::GetAutostartExecutablePath();
+  const bool ok = enabled
+      ? platform::EnableAutostart("CrossDesk", executable)
+      : platform::DisableAutostart("CrossDesk");
+  if (!ok) {
+    error = enabled ? "无法开启开机自启，请稍后重试。"
+                    : "无法关闭开机自启，请稍后重试。";
+    LOG_ERROR("Cannot configure autostart: {}", error);
+    return -1;
+  }
+  enable_autostart_ = enabled;
+  ini_->SetBoolValue(section_, "enable_autostart", enabled);
+  CommitIni(true);
+  return 0;
+#endif
   // System registration determines success; INI only mirrors the last
   // successfully applied preference. Unsupported builds never touch services.
   if (!SupportsServiceAutostart()) {
@@ -1233,7 +1253,12 @@ bool ConfigCenter::IsSelfHosted() const { return enable_self_hosted_; }
 
 bool ConfigCenter::IsEnableAutostart() const {
 #ifdef _WIN32
+#if defined(CROSSDESK_PE_HOST)
+  // PE: report the real logon task instead of the SYSTEM service state.
+  return platform::IsAutostartEnabled("CrossDesk");
+#else
   return IsServiceAutostartEnabled();
+#endif
 #elif defined(__linux__) && !defined(__OHOS__)
   // Uninstalling or desktop startup settings can remove the registration while
   // leaving config.ini intact. Report the actual entry, not the saved intent.
