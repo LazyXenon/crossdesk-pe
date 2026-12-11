@@ -2077,9 +2077,14 @@ void GuiApplication::InitializeUi() {
     LOG_WARN("Could not install the window keyboard message hook");
   }
 #endif
+#if defined(CROSSDESK_PE_HOST)
+  // PE build: no "what's new" dialog, ever.
+  ui_->main->set_release_welcome_pending(false);
+#else
   const auto last_presented = config_center_->GetLastPresentedRelease();
   ui_->main->set_release_welcome_pending(
       last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+#endif
 #if defined(__APPLE__)
   SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
@@ -4073,6 +4078,10 @@ void GuiApplication::Tick() {
   SyncConnectionDialog();
   SyncPlatformDialogs();
   // A background or obstructed launch must not consume the first presentation.
+#if defined(CROSSDESK_PE_HOST)
+  // PE build: the release notes dialog is removed at the source level.
+  ui_->main->set_release_welcome_pending(false);
+#endif
   if (ui_->main->get_release_welcome_pending() &&
       ui_->main->window().is_visible() &&
       !ui_->main->window().is_minimized() &&
