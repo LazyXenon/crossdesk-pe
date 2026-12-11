@@ -73,7 +73,8 @@ inline const std::string& GetLiteralText(const std::string& key, int language) {
   const auto it = LiteralTable().find(key);
   if (it == LiteralTable().end()) return empty;
   const auto& values = it->second;
-  return values[ClampLanguageIndex(language)];
+  const auto index = ClampLanguageIndex(language);
+  return static_cast<size_t>(index) < values.size() ? values[index] : empty;
 }
 inline const std::string& GetTranslatedText(const std::string& key, int language) {
   static const std::unordered_map<std::string, std::string> names = [] {
@@ -160,6 +161,12 @@ inline const wchar_t* GetSettingsLabel(int language_index) {
   static std::vector<std::wstring> cache(GetSupportedLanguages().size());
   return GetWindowsLocalizedLabel(language_index, "settings", L"Settings",
                                   cache);
+}
+
+inline const wchar_t* GetTrayServiceStopError(int language_index) {
+  static std::vector<std::wstring> cache(GetSupportedLanguages().size());
+  return GetWindowsLocalizedLabel(language_index, "tray_service_stop_error",
+                                 L"Could not confirm the CrossDesk service stopped.", cache);
 }
 
 inline const wchar_t* GetExitProgramLabel(int language_index) {

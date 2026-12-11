@@ -15,7 +15,7 @@ UpdateChecker::~UpdateChecker() { Stop(); }
 
 bool UpdateChecker::RequestCheck(TimePoint now) {
 #ifdef CROSSDESK_PE_HOST
-  // PE 自托管版不发任何上游版本请求。
+  // PE self-hosted build never contacts the upstream version service.
   (void)now;
   return false;
 #endif

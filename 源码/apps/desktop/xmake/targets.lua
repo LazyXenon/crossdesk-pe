@@ -19,7 +19,7 @@ function setup_targets()
     table.insert(windows_resource_defines,
         "CROSSDESK_VERSION_NUMERIC=" .. table.concat(version_parts, ","))
 
-    -- PE 自托管版：把服务器地址固化进二进制
+    -- PE self-hosted build: compile the signaling endpoint into the binary
     add_defines("CROSSDESK_PE_HOST=1")
     add_defines(string.format("CROSSDESK_PE_SERVER_HOST=\"%s\"",
         get_config("CROSSDESK_PE_SERVER_HOST") or "crossdesk.lazyxenon.fun"))
@@ -95,6 +95,7 @@ function setup_targets()
         add_rules("crossdesk.build_identity")
         add_packages("spdlog", {public = true})
         add_files("apps/desktop/src/log/rd_log.cpp")
+        add_includedirs("apps/desktop/src/common")
         add_includedirs("apps/desktop/src/log", {public = true})
 
     -- MiniRTC owns a target named "common". Reusing it merges the two targets
@@ -328,6 +329,13 @@ function setup_targets()
         add_rules("crossdesk.slint_runtime")
 
     if is_os("linux") then
+        target("linux_unicode_hex_input_test")
+            set_kind("binary")
+            set_languages("c++17")
+            set_default(false)
+            add_includedirs("apps/desktop/src/platform/linux/input", "libs/wire/include")
+            add_files("apps/desktop/tests/linux_unicode_hex_input_test.cpp")
+
         target("linux_x11_capture_recovery_test")
             set_kind("binary")
             set_default(false)
@@ -526,7 +534,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/input/mouse",
                 "apps/desktop/src/platform/windows/input/keyboard",
                 "apps/desktop/src/platform/windows/input")
-            add_syslinks("Wtsapi32", {public = true})
+            add_syslinks("Wtsapi32", "oleacc", "oleaut32", "ole32", {public = true})
         elseif is_os("macosx") then
             add_frameworks("Carbon", {public = true})
             add_files("apps/desktop/src/platform/macos/input/mouse/*.cpp",
@@ -575,10 +583,11 @@ function setup_targets()
     if is_os("windows") then
         target("windows_unattended_config")
             set_kind("object")
-            add_deps("private_file")
+            add_deps("private_file", "rd_log")
             add_packages("nlohmann_json")
             add_files("apps/desktop/src/platform/windows/service/unattended_security.cpp")
-            add_files("apps/desktop/src/platform/windows/service/unattended_config.cpp")
+            add_files("apps/desktop/src/platform/windows/service/unattended_config.cpp",
+                {defines = version_define})
             add_files("apps/desktop/src/platform/windows/service/shared_identity.cpp")
             add_includedirs("apps/desktop/src")
             add_includedirs("apps/desktop/src/platform/windows/service")

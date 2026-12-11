@@ -26,6 +26,8 @@ namespace minirtc {
 
 namespace {
 
+constexpr int64_t kPunchTriggerDelayMs = 250;
+
 struct UdpPortRange {
   uint16_t first;
   uint16_t last;
@@ -1058,6 +1060,23 @@ int IceAgent::GatherCandidates() {
     return -1;
   }
 
+  // libnice creates the component sockets during gathering. The OS may
+  // clamp these requests; keep its existing buffers if a setting is rejected.
+  for (guint component = 1; component <= n_components_; ++component) {
+    auto* sockets = nice_agent_get_sockets(agent_, stream_id_, component);
+    if (!sockets) continue;
+    for (guint i = 0; i < sockets->len; ++i) {
+      auto* socket = G_SOCKET(g_ptr_array_index(sockets, i));
+      if (g_socket_get_socket_type(socket) != G_SOCKET_TYPE_DATAGRAM) continue;
+      for (int option : {SO_RCVBUF, SO_SNDBUF}) {
+        int current = 0;
+        constexpr int target = 4 * 1024 * 1024;
+        if (g_socket_get_option(socket, SOL_SOCKET, option, &current, nullptr) && current < target)
+          g_socket_set_option(socket, SOL_SOCKET, option, target, nullptr);
+      }
+    }
+    g_ptr_array_unref(sockets);
+  }
   return 0;
 }
 
@@ -1725,7 +1744,7 @@ void IceAgent::MaybeStartPunch() {
     return;
   }
   LOG_DEBUG("ICE punch session={:016x} event=armed trigger_delay_ms={}",
-           punch_log_id_.load(), punch_config_.trigger_delay_ms);
+            punch_log_id_.load(), kPunchTriggerDelayMs);
   punch_packet_handler_ = g_signal_connect(
       agent_, "punch-packet", G_CALLBACK(OnPunchPacketStatic), this);
   punch_source_ = g_timeout_source_new(10);
@@ -1765,8 +1784,7 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
     if (self->punch_runtime_)
       keep = self->punch_runtime_->Tick(now);
     else if (!self->relay_selected_ms_ ||
-             now - self->relay_selected_ms_ <
-                 self->punch_config_.trigger_delay_ms)
+             now - self->relay_selected_ms_ < kPunchTriggerDelayMs)
       keep = true;
     else if (now < self->punch_original_deadline_ms_ &&
              nice_agent_get_component_state(self->agent_, self->stream_id_,

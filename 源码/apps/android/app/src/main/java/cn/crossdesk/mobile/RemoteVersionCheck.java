@@ -11,7 +11,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** One check per desktop session. State and completion callbacks run on main. */
 final class RemoteVersionCheck {
-    /** PE 自托管版关闭上游版本比对，避免误报"被控端版本过低"。 */
+    /** PE build: never compare against the upstream version manifest. */
     static volatile boolean sEnabled = true;
     static final String NOTICE = "被控端版本过低，请升级到最新版本。";
     static final String RELEASE_URL = "https://version.crossdesk.cn/version.json";

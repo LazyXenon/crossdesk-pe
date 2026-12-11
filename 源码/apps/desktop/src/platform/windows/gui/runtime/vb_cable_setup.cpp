@@ -37,11 +37,8 @@ DWORD RunSetup(bool request_elevation) {
   const auto directory = platform::GetExecutableDirectory();
   const auto archive = directory / L"VBCABLE_Driver_Pack46.zip";
   std::error_code error;
-  if (directory.empty() || !std::filesystem::is_regular_file(archive, error)) {
-    LOG_WARN("VB-CABLE package missing next to the executable: {}",
-             archive.string());
+  if (directory.empty() || !std::filesystem::is_regular_file(archive, error))
     return ERROR_FILE_NOT_FOUND;
-  }
 
   // The elevated command comes from our executable. Only the ZIP is external.
   // Encode the path as data, including quotes or Unicode in portable paths.

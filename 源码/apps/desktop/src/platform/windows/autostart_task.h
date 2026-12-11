@@ -8,8 +8,8 @@ namespace crossdesk::platform {
 
 // Keep this in sync with crossdesk.rc and crossdesk_portable.rc. Elevating a
 // portable build manually must not change its normal login startup policy.
-// PE: use a plain per-user HKCU Run entry so the user can toggle
-// "Start with system" from Settings without elevation.
+// PE: plain per-user HKCU Run entry so Settings can toggle it instantly
+// without elevation.
 inline constexpr bool kAutostartRequiresElevation = false;
 
 inline std::wstring AutostartTaskName(const std::wstring& app_name,

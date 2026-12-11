@@ -207,15 +207,6 @@ export component AboutPanel inherits SettingsDialog {
                         : GalleryStrings.texts[142];
                     color: WorkbenchStyle.text; font-size: 13px; wrap: word-wrap;
                 }
-                AboutNavigationRow { title: AboutStrings.view-source; external: true; clicked => { root.open-link(root.source-url); } }
-                AboutNavigationRow {
-                    title: GalleryStrings.texts[143]; external: true;
-                    clicked => { root.open-link(root.build-url); }
-                }
-                AboutNavigationRow {
-                    title: GalleryStrings.texts[144]; external: true;
-                    clicked => { root.open-link("https://crossdesk.cn"); }
-                }
             }
         }
     }

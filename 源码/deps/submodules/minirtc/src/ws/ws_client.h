@@ -35,6 +35,10 @@ struct WsClientConfig : websocketpp::config::asio_tls_client {
   };
   using transport_type =
       websocketpp::transport::asio::endpoint<transport_config>;
+
+  static bool ConnectResolved(transport_type::transport_con_ptr connection,
+                              asio::ip::tcp::resolver::iterator addresses,
+                              websocketpp::transport::connect_handler complete);
 };
 typedef websocketpp::client<WsClientConfig> client;
 typedef websocketpp::lib::shared_ptr<websocketpp::lib::asio::ssl::context>
@@ -83,7 +87,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   void Close();
 
-  void Send(const std::string& message);
+  bool Send(const std::string& message);
 
   WsStatus GetStatus();
 
