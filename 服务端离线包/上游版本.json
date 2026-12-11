@@ -1,9 +1,9 @@
 {
   "上游仓库": "https://github.com/kunkundi/crossdesk-server",
-  "上游版本": "v1.1.48",
-  "发布页": "https://github.com/kunkundi/crossdesk-server/releases/tag/v1.1.48",
+  "上游版本": "v1.1.52",
+  "发布页": "https://github.com/kunkundi/crossdesk-server/releases/tag/v1.1.52",
   "核对方式": "server/compose.yaml、README.md、.env.example 与 tag v1.1.48 逐字节一致（忽略 Windows CRLF 换行）",
-  "打包日期": "2026-12-07",
+  "打包日期": "2026-12-11",
   "包含内容": [
     "server/（服务端源码，构建镜像时使用）",
     "离线安装.sh",

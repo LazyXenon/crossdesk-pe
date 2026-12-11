@@ -361,6 +361,21 @@ void DeviceDBManager::InitDB() {
 
   EnsureTextColumn(db_, "devices", "login_public_key");
   ExecuteSchemaStatement(db_,
+      "CREATE TABLE IF NOT EXISTS device_invites("
+      "device_id TEXT PRIMARY KEY, id TEXT NOT NULL, mode TEXT NOT NULL,"
+      "expires_at INTEGER NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL);"
+      "CREATE TRIGGER IF NOT EXISTS delete_device_invite AFTER DELETE ON devices "
+      "BEGIN DELETE FROM device_invites WHERE device_id=OLD.device_id; END;"
+      "DELETE FROM device_invites WHERE expires_at<=unixepoch();",
+      "initialize temporary device passwords");
+  EnsureIntegerColumn(db_, "device_invites", "remaining_uses",
+                      "CHECK(remaining_uses BETWEEN 0 AND 9999)");
+  ExecuteSchemaStatement(db_,
+      "CREATE TRIGGER IF NOT EXISTS exhaust_device_invite AFTER UPDATE OF remaining_uses "
+      "ON device_invites WHEN NEW.mode='once' AND NEW.remaining_uses=0 "
+      "BEGIN DELETE FROM device_invites WHERE device_id=NEW.device_id AND id=NEW.id; END;",
+      "expire consumed device invitations");
+  ExecuteSchemaStatement(db_,
       "BEGIN IMMEDIATE;"
       // Old device rules refer to password targets, not authenticated sources.
       // Carry forward only IP rules; never reinterpret an old target ban.
@@ -825,15 +840,19 @@ std::optional<DevicePasswordRecord> DeviceDBManager::ReadPassword(
 }
 
 std::optional<std::string> DeviceDBManager::ReadLoginPublicKey(
-    const std::string& device_id) {
+    const std::string& device_id, bool* device_missing) {
+  if (device_missing) *device_missing = false;
   std::lock_guard<std::recursive_mutex> lock(db_mutex_);
   sqlite3_stmt* stmt = nullptr;
   if (!db_ || sqlite3_prepare_v2(db_,
       "SELECT login_public_key FROM devices WHERE device_id=?;",
       -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
-  sqlite3_bind_text(stmt, 1, device_id.c_str(), -1, SQLITE_TRANSIENT);
   std::optional<std::string> key;
-  if (sqlite3_step(stmt) == SQLITE_ROW) key = ColumnText(stmt, 0);
+  if (sqlite3_bind_text(stmt, 1, device_id.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK) {
+    const int status = sqlite3_step(stmt);
+    if (status == SQLITE_ROW) key = ColumnText(stmt, 0);
+    if (device_missing) *device_missing = status == SQLITE_DONE;
+  }
   sqlite3_finalize(stmt);
   return key;
 }
