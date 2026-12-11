@@ -400,9 +400,16 @@ bool EnableAutostart(const std::string& app_name, const std::string& executable_
 bool DisableAutostart(const std::string& app_name) {
   const auto name = FromUtf8(app_name);
   if (name.empty()) return false;
-  // Portable builds must not modify an installed build's elevated task.
+  // PE builds use HKCU Run; also remove the legacy elevated task left by older
+  // installers so the toggle takes effect immediately and stays off.
+  if (!RemoveRunEntry(name)) return false;
   if (kAutostartRequiresElevation && !RemoveLogonTask(name)) return false;
-  return RemoveRunEntry(name);
+  if (!kAutostartRequiresElevation) {
+    // Best-effort cleanup of the old task. A normal GUI token may be denied;
+    // the installer removes it with admin rights during upgrade.
+    RemoveLogonTask(name);
+  }
+  return true;
 }
 
 bool IsAutostartEnabled(const std::string& app_name) {

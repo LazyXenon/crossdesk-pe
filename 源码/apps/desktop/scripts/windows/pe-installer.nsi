@@ -440,6 +440,11 @@ Section "Uninstall"
     DeleteRegKey HKLM "${UNLOCK_COM}"
     Delete /REBOOTOK "$SYSDIR\crossdesk_unlock.dll"
     ${EnableX64FSRedirection}
+    ; 无论是否勾选，都删掉本次安装留下的自启 Run 项和旧版高权限任务。
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CrossDesk"
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Delete /TN "CrossDesk Autostart*" /F'
+    Pop $R4
+    Pop $R5
     ; 勾选时彻底清除本地数据（CLI 由应用自身实现，含设备 ID/密码/记录/日志）
     ${If} $PurgeLocalData == ${BST_CHECKED}
         ClearErrors

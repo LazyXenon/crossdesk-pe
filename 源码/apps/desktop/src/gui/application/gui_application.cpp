@@ -7310,6 +7310,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
 #if !defined(__OHOS__)
 #ifdef _WIN32
   std::string autostart_error;
+  // PE uses a normal HKCU Run entry; apply the toggle immediately when Save is pressed.
   const bool autostart_saved = SetGuiAutostart(enable_autostart_, autostart_error);
 #else
   const bool autostart_saved = config_center_->SetAutostart(enable_autostart_) == 0;
