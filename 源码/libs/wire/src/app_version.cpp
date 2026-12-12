@@ -345,7 +345,18 @@ std::optional<VersionInfo> ParseVersionInfoJSON(std::string_view json) {
 }
 
 bool IsValidAppVersion(const std::string& version) {
-  return ParseVersionInfo(nlohmann::json{{"version", version}}).has_value();
+  if (ParseVersionInfo(nlohmann::json{{"version", version}}).has_value()) {
+    return true;
+  }
+  // Builds may carry a trailing tag such as "1.7.10PE". Validate the numeric
+  // core so a tagged build is still recognised as a versioned peer.
+  std::string trimmed = version;
+  while (!trimmed.empty() &&
+         std::isalpha(static_cast<unsigned char>(trimmed.back())) != 0) {
+    trimmed.pop_back();
+  }
+  return !trimmed.empty() && trimmed != version &&
+         ParseVersionInfo(nlohmann::json{{"version", trimmed}}).has_value();
 }
 
 std::optional<std::string> CheckPlatformAppUpdate(const std::string& current,

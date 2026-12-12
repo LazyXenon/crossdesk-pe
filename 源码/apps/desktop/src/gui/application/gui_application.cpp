@@ -6223,7 +6223,12 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
     // Wait for host_info: a version still in transit is not a legacy peer.
+#if defined(CROSSDESK_PE_HOST)
+    // PE build: never suggest upgrading the host.
+    if (false && props->remote_host_info_received_ && !props->remote_update_dismissed_) {
+#else
     if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
+#endif
       remote_update_available = props->remote_app_version_.empty() ||
           (update_checker_->latest() &&
            AvailableAppUpdate(props->remote_app_version_,
