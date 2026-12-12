@@ -236,6 +236,18 @@ int ConfigCenter::Load(LoadMode mode) {
   relay_start_bitrate_bps_ = ReadStartingBitrate(
       *ini_, section_, "relay_start_bitrate_bps", kDefaultRelayStartBitrateBps,
       &ini_->invalid_start_bitrates);
+#if defined(CROSSDESK_PE_HOST)
+  // One-time bump for profiles created before the PE bitrate defaults were
+  // raised. Explicit user choices outside the old defaults are preserved.
+  if (ini_->GetValue(section_, "pe_bitrate_profile", "") == nullptr) {
+    if (direct_start_bitrate_bps_ == 2'500'000)
+      direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;
+    if (relay_start_bitrate_bps_ == 1'500'000)
+      relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
+    ini_->SetValue(section_, "pe_bitrate_profile", "2");
+    persist_config_migration = true;
+  }
+#endif
   disable_receiver_padding_probing_ = ini_->GetBoolValue(
       section_, "disable_receiver_padding_probing",
       kDefaultDisableReceiverPaddingProbing);
