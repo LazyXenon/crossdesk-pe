@@ -2,7 +2,7 @@
   "上游仓库": "https://github.com/kunkundi/crossdesk-server",
   "上游版本": "v1.1.53",
   "发布页": "https://github.com/kunkundi/crossdesk-server/releases/tag/v1.1.53",
-  "核对方式": "server/compose.yaml、README.md、.env.example 与 tag v1.1.48 逐字节一致（忽略 Windows CRLF 换行）",
+  "核对方式": "server/ 目录来自上游 crossdesk-server 标签 v1.1.53 的源码快照；脚本与 README 保持离线安装定制。",
   "打包日期": "2026-12-15",
   "包含内容": [
     "server/（服务端源码，构建镜像时使用）",
@@ -11,5 +11,5 @@
     "README.md",
     "本文件"
   ],
-  "说明": "仓库自带的 zip 不含 Docker 镜像；完整离线包用 打包离线包.sh 生成，镜像即由这份 v1.1.48 源码构建。"
+  "说明": "仓库自带的 zip 是源码离线包，不含 Docker 镜像；完整离线包用 打包离线包.sh 在联网且安装 Docker 的 Linux 机器上生成，镜像由这份 v1.1.53 源码构建。"
 }
