@@ -26,7 +26,7 @@
 #include "encoded_frame.h"
 #include "log.h"
 #include "media_codec.h"
-#include "minirtc.h"
+#include "minirtc_types.h"
 #include "raw_frame.h"
 #include "received_frame.h"
 #include "resolution_adapter/video_resolution_limit.h"
@@ -90,14 +90,14 @@ class MediaCodecConfig {
         max_frame_rate(MINIRTC_MAX_FRAME_RATE),
         key_frame_interval(MINIRTC_KEY_FRAME_INTERVAL),
         max_payload_size(MINIRTC_MAX_PAYLOAD_SIZE),
-        video_content_type(MiniRtcVideoContentType::ScreenContent),
+        video_content_type(MiniRtcVideoContentTypeScreenContent),
         video_degradation_preference(
-            MiniRtcVideoDegradationPreference::MaintainResolution) {}
+            MiniRtcVideoDegradationPreferenceMaintainResolution) {}
   ~MediaCodecConfig() {}
 
   bool UseDesktopRealtimeRateControl() const {
     return desktop_realtime_rate_control &&
-           video_content_type == MiniRtcVideoContentType::ScreenContent;
+           video_content_type == MiniRtcVideoContentTypeScreenContent;
   }
 
   bool desktop_realtime_rate_control = true;
@@ -185,6 +185,9 @@ class MediaCodec {
   // configured capture ceiling. Implementations must not rebuild their codec
   // for routine measurement updates. Unsupported encoders keep their settings.
   virtual bool SupportsInputFrameRateUpdates() const { return false; }
+  // Some encoders budget each picture from the admission ceiling even when
+  // idle capture or queue drops temporarily reduce the measured input rate.
+  virtual bool PrefersAdmissionFrameRate() const { return false; }
   virtual int SetInputFrameRate(int frame_rate) { return -1; }
 
   virtual bool SupportsDynamicEncodingSpeedPriority() const { return false; }

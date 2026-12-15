@@ -57,7 +57,7 @@ void PeerEventHandler::OnReceiveVideoBuffer(
     const auto timing_now = VideoLatencyFrame::Clock::now();
     // Pair the clocks before preview conversion so its cost is included.
     const auto local_now_us = MiniRtcGetSystemTimeMicros(
-        handler->IsDirect() ? handler->DirectPeer() : props->peer_);
+        handler->BoundPeer(props->peer_));
     const auto* received_native = GetNativeVideoFrame(video_frame);
     const auto width = received_native ? received_native->width : video_frame->width;
     const auto height = received_native ? received_native->height : video_frame->height;
@@ -113,6 +113,7 @@ void PeerEventHandler::OnReceiveVideoBuffer(
               props->gallery_rgba_ = std::move(rgba);
               props->gallery_width_ = dw;
               props->gallery_height_ = dh;
+              props->gallery_display_ = selected;
               props->gallery_frame_at_ = timing_now;
               props->gallery_frame_timing_ = gallery_timing;
               ++props->gallery_sequence_;
@@ -288,6 +289,9 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   if (!callback || !handler->DataAllowed()) return;
   GuiRuntime* runtime = &handler->owner_;
   if (src_id && std::string_view(src_id, src_id_size) == kMicrophoneStream) {
+#ifdef _WIN32
+    runtime->CountEndpointPayload(handler->ConnectionKey(user_id, user_id_size), handler->endpoint_epoch_, false, true, size);
+#endif
     runtime->ReceiveMicrophoneAudio(handler->ConnectionKey(user_id, user_id_size),
                                     handler, data, size);
     return;

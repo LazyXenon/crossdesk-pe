@@ -1,8 +1,8 @@
 {
   "crossdesk": "https://github.com/kunkundi/crossdesk",
-  "crossdeskReference": "78ce34a",
-  "crossdeskVersion": "1.7.10-20261211",
+  "crossdeskReference": "9d5711e",
+  "crossdeskVersion": "1.7.11-2-20261215",
   "miniRtc": "https://github.com/kunkundi/minirtc",
-  "miniRtcReference": "19446f00578167c5ca64c88d5d0b66790d732dae",
-  "peVersion": "1.7.10PE"
+  "miniRtcReference": "42714ba975bd7ae32c0d3996769f45a19f37150a",
+  "peVersion": "1.7.11PE"
 }

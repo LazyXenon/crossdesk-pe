@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <queue>
@@ -25,8 +26,9 @@
 #include "direct_ice_policy.h"
 #include "dtls_handshake_timer.h"
 #include "glib.h"
+#include "ice_path_cache.h"
 #include "ice_server_config.h"
-#include "minirtc.h"
+#include "minirtc_types.h"
 #include "nat_traversal.h"
 #include "nice/agent.h"
 #include "punch_config.h"
@@ -81,7 +83,8 @@ class IceAgent {
   IceAgent(bool offer_peer, bool use_trickle_ice, bool use_reliable_ice,
            MiniRtcTurnMode turn_mode, bool enable_srtp,
            const IceServerConfiguration& ice_config,
-           const DirectIcePolicy& direct_policy = {});
+           const DirectIcePolicy& direct_policy = {},
+           IcePathCache::Peers peers = {});
   ~IceAgent();
 
   int CreateIceAgent(nice_cb_state_changed_t on_state_changed,
@@ -100,7 +103,8 @@ class IceAgent {
   int SetRemoteSdp(const std::string& remote_sdp);
   int AddRemoteCandidate(const std::string& candidate_sdp);
   int SetRemoteCandidateGatheringDone();
-  int GatherCandidates();
+  bool CanGatherBeforeAnswer() const;
+  int GatherCandidates(bool before_answer = false);
   ICE_STATE GetIceState();
 
   int Send(const char* data, size_t size);
@@ -118,7 +122,7 @@ class IceAgent {
  public:
   bool use_trickle_ice_ = true;
   bool use_reliable_ice_ = false;
-  MiniRtcTurnMode turn_mode_ = MiniRtcTurnMode::MiniRtcTurnDisabled;
+  MiniRtcTurnMode turn_mode_ = MiniRtcTurnDisabled;
   bool enable_srtp_ = true;
 
   IceServerConfiguration ice_config_;
@@ -171,6 +175,27 @@ class IceAgent {
   FILE* file_out_ = nullptr;
 
  private:
+  const IcePathCache::Peers peers_;
+  IcePathHistory path_history_;
+  std::optional<IcePathCache::Entry> last_direct_path_;
+  bool history_hint_used_ = false;
+  GSource* history_source_ = nullptr;
+  std::future<void> history_write_;
+  void CancelHistoryCheckpoint();
+  void ScheduleHistoryCheckpoint();
+  uint64_t network_epoch_ = 0;
+  std::atomic<int64_t> gather_start_ms_{0};
+  int64_t gather_wall_ms_ = 0;
+  int64_t direct_ready_ms_ = -1;
+  bool ApplyPathHint();
+  // The signaling worker starts gathering once and releases TURN on Answer.
+  bool awaiting_answer_ = false;
+  guint registered_turn_ = 0;
+  guint backup_turn_ = 0;
+  GSource* backup_source_ = nullptr;  // Owned by the Nice context.
+  void ScheduleBackupTurn();
+  void ConfigureSocketBuffers();
+  void RememberDirectPath();
   void DispatchIceCallback(std::function<void()> callback);
   static void OnIceCheckStatusStatic(NiceAgent*, guint stream_id,
                                      guint component_id, const gchar* status,
@@ -213,6 +238,12 @@ class IceAgent {
   std::atomic<bool> punch_remote_supported_{false};
   std::atomic<bool> punch_retry_supported_{false};
   std::atomic<bool> punch_stable_pair_supported_{false};
+  std::atomic<bool> late_check_supported_{false};
+  GSource* late_check_source_ = nullptr;
+  unsigned late_check_slot_ = 0;
+  void ScheduleLateCheck();
+  void CancelLateCheck();
+  static gboolean LateCheckStatic(gpointer data);
   std::atomic<bool> punch_negotiated_once_{false};
   std::map<std::string, PunchMappingSnapshot> punch_snapshots_;
   uint64_t punch_epoch_ = 1, punch_snapshot_id_ = 0;

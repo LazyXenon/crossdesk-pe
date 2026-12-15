@@ -180,6 +180,7 @@ class IceTransport {
                         NiceComponentState state, gpointer user_ptr);
 
   void OnNewLocalCandidate(NiceAgent* agent, NiceCandidate* candidate);
+  void SendLocalCandidateLocked(const std::string& sdp);
 
   void OnGatheringDone(NiceAgent* agent, guint stream_id, gpointer user_ptr);
 
@@ -228,14 +229,14 @@ class IceTransport {
   bool use_trickle_ice_ = true;
   bool use_reliable_ice_ = false;
   bool using_network_proxy_ = false;
-  MiniRtcTurnMode turn_mode_ = MiniRtcTurnMode::MiniRtcTurnDisabled;
+  MiniRtcTurnMode turn_mode_ = MiniRtcTurnDisabled;
   bool enable_srtp_ = true;
   bool audio_data_srtp_enabled_ = false;
-  MiniRtcVideoContentType video_content_type_ = MiniRtcVideoContentType::ScreenContent;
+  MiniRtcVideoContentType video_content_type_ = MiniRtcVideoContentTypeScreenContent;
   MiniRtcVideoQuality video_quality_ = MiniRtcVideoQualityHigh;
   int video_frame_rate_ = 60;
   MiniRtcVideoDegradationPreference video_degradation_preference_ =
-      MiniRtcVideoDegradationPreference::MaintainResolution;
+      MiniRtcVideoDegradationPreferenceMaintainResolution;
 
   std::vector<std::string> video_stream_ids_;
   std::vector<std::pair<std::string, MiniRtcAudioContentType>> audio_stream_ids_;
@@ -272,6 +273,8 @@ class IceTransport {
   std::string local_ice_username_ = "";
   std::unordered_set<std::string> seen_local_candidate_sdps_;
   std::mutex local_candidate_mutex_;
+  bool hold_local_candidates_ = false;
+  std::vector<std::string> pending_local_candidates_;
   std::unordered_set<std::string> remote_candidate_keys_;
   std::vector<IceCandidateSignal> pending_remote_candidates_;
   bool local_gathering_done_sent_ = false;

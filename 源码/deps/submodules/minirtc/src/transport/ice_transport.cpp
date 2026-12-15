@@ -357,7 +357,9 @@ int IceTransport::InitIceTransmission(
   using_network_proxy_ = static_cast<bool>(ice_config.proxy);
   ice_agent_ = std::make_unique<IceAgent>(
       offer_peer_, use_trickle_ice_, use_reliable_ice_, turn_mode_,
-      enable_srtp_, ice_config, direct_policy_);
+      enable_srtp_, ice_config, direct_policy_,
+      IcePathCache::Peers{user_id_, remote_user_id_, ice_config.path_cache_scope,
+                          ice_config.path_cache_directory});
 
   ice_io_statistics_ = std::make_unique<IOStatistics>(
       [this](const IOStatistics::NetTrafficStats& net_traffic_stats) {
@@ -488,7 +490,7 @@ void IceTransport::OnNewLocalCandidate(NiceAgent* agent, NiceCandidate* cand) {
     }
   }
   std::lock_guard<std::mutex> lock(local_candidate_mutex_);
-  if (local_gathering_done_sent_) return;
+  if (is_closed_ || local_gathering_done_sent_) return;
   gchar* sdp = nice_agent_generate_local_candidate_sdp(agent, cand);
   if (!sdp) {
     LOG_WARN("Failed to serialize local ICE candidate");
@@ -502,13 +504,22 @@ void IceTransport::OnNewLocalCandidate(NiceAgent* agent, NiceCandidate* cand) {
            user_id_, remote_user_id_, CandidateTypeName(cand->type),
            CandidateTransportName(cand->transport), CandidateAddress(cand->addr),
            CandidateAddress(cand->base_addr));
+  SendLocalCandidateLocked(candidate_sdp);
+}
+
+void IceTransport::SendLocalCandidateLocked(const std::string& sdp) {
+  if (is_closed_ || !ice_ws_transport_) return;
+  if (hold_local_candidates_) {
+    pending_local_candidates_.push_back(sdp);
+    return;
+  }
   json message = {{"type", "new_candidate"},
                   {"transmission_id", transmission_id_},
                   {"user_id", user_id_},
                   {"remote_user_id", remote_user_id_},
-                  {"sdp", candidate_sdp},
+                  {"sdp", sdp},
                   {"ufrag", local_ice_username_}};
-  if (ice_ws_transport_) ice_ws_transport_->Send(message.dump());
+  ice_ws_transport_->Send(message.dump());
 }
 
 void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
@@ -539,15 +550,7 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
     local_gathering_done_sent_ = true;
     // Reuse the established candidate message so signaling servers which
     // whitelist message types can forward the RFC 8838 completion marker.
-    json message = {{"type", "new_candidate"},
-                    {"transmission_id", transmission_id_},
-                    {"user_id", user_id_},
-                    {"remote_user_id", remote_user_id_},
-                    {"sdp", "a=end-of-candidates\r\n"},
-                    {"ufrag", local_ice_username_}};
-    if (ice_ws_transport_) {
-      ice_ws_transport_->Send(message.dump());
-    }
+    SendLocalCandidateLocked("a=end-of-candidates\r\n");
   }
 
   if (using_network_proxy_ && relay_count == 0) {
@@ -638,7 +641,7 @@ void IceTransport::OnNewSelectedPair(NiceAgent* agent, guint stream_id,
     ice_transport_controller_->ResetTransportClockOffset();
     ice_transport_controller_->SetRelayPath(relay, host_direct);
   }
-  MiniRtcNetTrafficStats net_traffic_stats{};
+  auto net_traffic_stats = MiniRtcEmptyNetTrafficStats();
   net_traffic_stats.srtp_active = ice_transport_controller_ &&
                                 ice_transport_controller_->IsSrtpActive();
 
@@ -969,6 +972,10 @@ bool IceTransport::HandleExtendedReport(const RtcpCommonHeader& block) {
 int IceTransport::DestroyIceTransmission() {
   LOG_INFO("Destroy ICE transmission");
   is_closed_ = true;
+  {
+    std::lock_guard<std::mutex> lock(local_candidate_mutex_);
+    pending_local_candidates_.clear();
+  }
 
   if (on_ice_status_change_) {
     on_ice_status_change_("closed", remote_user_id_);
@@ -1055,6 +1062,16 @@ int IceTransport::SetRemoteSdp(const std::string& remote_sdp) {
   // LOG_INFO("[{}] set remote sdp", user_id_);
 
   remote_ice_username_ = remote_ufrag;
+
+  if (offer_peer_ && use_trickle_ice_) {
+    // No candidate, including end-of-candidates, precedes a valid Answer.
+    // Serialize the flush with any concurrent libnice callback.
+    std::lock_guard<std::mutex> lock(local_candidate_mutex_);
+    hold_local_candidates_ = false;
+    for (const auto& sdp : pending_local_candidates_)
+      SendLocalCandidateLocked(sdp);
+    pending_local_candidates_.clear();
+  }
 
   auto pending_candidates = std::move(pending_remote_candidates_);
   pending_remote_candidates_.clear();
@@ -1159,8 +1176,19 @@ int IceTransport::SendOffer() {
                   {"sdp", local_sdp_.c_str()}};
   LOG_DEBUG("Generated offer SDP: {} bytes", local_sdp_.size());
   if (ice_ws_transport_) {
-    ice_ws_transport_->Send(message.dump());
+    if (ice_ws_transport_->Send(message.dump()) != 0) return -1;
     LOG_INFO("Sending offer");
+    if (!is_closed_ && offer_peer_ && ice_agent_->CanGatherBeforeAnswer() &&
+        remote_sdp_.empty()) {
+      {
+        std::lock_guard<std::mutex> lock(local_candidate_mutex_);
+        hold_local_candidates_ = true;
+      }
+      // Gathering can synchronously invoke candidate callbacks. The normal
+      // Answer path resumes TURN, or retries if early gathering failed.
+      if (ice_agent_->GatherCandidates(true) != 0)
+        LOG_WARN("Early ICE gathering failed, retrying on Answer");
+    }
   }
   return 0;
 }
