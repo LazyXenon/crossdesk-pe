@@ -367,6 +367,7 @@ int ConfigCenter::Load(LoadMode mode) {
       ini_->GetBoolValue(section_, "lock_on_disconnect", false));
   keep_awake_ = ParseKeepAwakeMode(ini_->GetValue(section_, "keep_awake", "off"))
                     .value_or(KeepAwakeMode::off);
+  roughtime_enabled_.store(ini_->GetBoolValue(section_, "enable_roughtime", false));
   trusted_devices_only_.store(
       ini_->GetValue(section_, "trusted_devices_only", nullptr) != nullptr &&
       ini_->GetBoolValue(section_, "trusted_devices_only", true));
@@ -542,6 +543,7 @@ int ConfigCenter::Save() {
 #endif
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetValue(section_, "keep_awake", KeepAwakeName(GetKeepAwakeMode()));
+  ini_->SetBoolValue(section_, "enable_roughtime", IsRoughtimeEnabled());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
                     save_remote_previews_.load());
@@ -598,6 +600,7 @@ std::string ConfigCenter::ExportSharedHostConfig(std::optional<bool> ip_only,
   // Older persistent hosts still read the NVIDIA-only spelling.
   host.SetBoolValue(section_, "nvenc_single_pass", realtime_rc);
   host.SetLongValue(section_, "video_encode_format", static_cast<long>(video_encode_format_));
+  host.SetBoolValue(section_, "enable_roughtime", IsRoughtimeEnabled());
   host.SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   host.SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   host.SetValue(section_, "keep_awake", KeepAwakeName(GetKeepAwakeMode()));
@@ -646,6 +649,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   const bool disable_receiver_padding_probing = host.GetBoolValue(
       section_, "disable_receiver_padding_probing",
       kDefaultDisableReceiverPaddingProbing);
+  const bool roughtime = host.GetBoolValue(section_, "enable_roughtime", false);
   const bool trusted = host.GetBoolValue(section_, "trusted_devices_only", false);
   const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   const auto keep_awake = ParseKeepAwakeMode(
@@ -673,6 +677,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
                    {"relay_start_bitrate_bps", std::to_string(relay_bps)},
                    {"disable_receiver_padding_probing",
                     disable_receiver_padding_probing ? "true" : "false"},
+                   {"enable_roughtime", roughtime ? "true" : "false"},
                    {"trusted_devices_only", trusted ? "true" : "false"},
                    {"keep_awake", KeepAwakeName(*keep_awake)},
                    {"lock_on_disconnect", lock ? "true" : "false"}}) != 0) {
@@ -697,6 +702,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   disable_receiver_padding_probing_ = disable_receiver_padding_probing;
   desktop_realtime_rate_control_.store(realtime_rc);
   video_encode_format_ = *format;
+  roughtime_enabled_.store(roughtime);
   trusted_devices_only_.store(trusted);
   lock_on_disconnect_.store(lock);
   keep_awake_ = *keep_awake;
@@ -791,6 +797,13 @@ int ConfigCenter::SetTurnMode(TURN_MODE mode) {
   return 0;
 }
 
+int ConfigCenter::SetRoughtimeEnabled(bool enabled) {
+  if (enabled == IsRoughtimeEnabled()) return 0;
+  if (StoreValues({{"enable_roughtime", enabled ? "true" : "false"}}) != 0) return -1;
+  roughtime_enabled_.store(enabled);
+  return 0;
+}
+
 int ConfigCenter::SetForceRelay(bool force_relay) {
   // Other settings share this save path. Keep an explicit transport or disabled TURN
   // when the user leaves the checkbox in its current state.
@@ -847,7 +860,7 @@ int ConfigCenter::SetProxySettings(ProxySettings p, const std::optional<std::str
   return 0;
 }
 #ifdef _WIN32
-bool ConfigCenter::RestoreProxyFromHostConfig(const std::string& snapshot) {
+bool ConfigCenter::RestoreNetworkFromHostConfig(const std::string& snapshot) {
   CSimpleIniA host;
   host.SetUnicode(true);
   if (host.LoadData(snapshot.data(), snapshot.size()) < 0 ||
@@ -855,7 +868,8 @@ bool ConfigCenter::RestoreProxyFromHostConfig(const std::string& snapshot) {
   const auto proxy = ReadProxy(host, section_);
   const auto directory = config_path_.parent_path();
   return ImportProxyCredential(proxy, directory, host.GetValue(section_, "network_proxy_sealed", "")) &&
-         SetProxySettings(proxy) == 0;
+         SetProxySettings(proxy) == 0 &&
+         SetRoughtimeEnabled(host.GetBoolValue(section_, "enable_roughtime", false)) == 0;
 }
 #endif
 

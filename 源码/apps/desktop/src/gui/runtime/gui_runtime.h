@@ -38,6 +38,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/announcement_inbox.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
+#include "runtime/roughtime.h"
 #include "runtime/privacy_session_policy.h"
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
@@ -108,6 +109,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ReceiveCloudInvite(const nlohmann::json& message);
   std::shared_ptr<lan::Session> lan_connecting_;
   bool lan_stopping_ = false;
+  bool lan_waiting_for_time_ = false;
   bool stopping_ = false;
   std::chrono::steady_clock::time_point shutdown_report_at_{};
   struct LanController {
@@ -193,6 +195,9 @@ class GuiRuntime : protected gui_detail::GuiState {
                                   const char* password, bool remember_password,
                                   RemoteSession::StartMode mode);
   bool CanRegisterDevice();
+  Roughtime roughtime_;
+  NetworkTimeStatus network_time_ = NetworkTimeStatus::System;
+  bool UpdateNetworkTime();
   void TickSignalReconnect();
   int ForceSignalReconnect(bool register_device = false);
 

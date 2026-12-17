@@ -180,6 +180,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::pause_video_when_minimized[language]));
   strings.set_pause_video_when_minimized_hint(
       Text(localization::pause_video_when_minimized_hint[language]));
+  strings.set_roughtime(Text(localization::roughtime[language]));
   strings.set_force_relay(Text(localization::force_relay[language]));
   strings.set_proxy_credential_hint(Text(localization::proxy_credential_hint[language]));
   strings.set_proxy_host_pending(Text(localization::proxy_host_pending[language]));
@@ -214,8 +215,8 @@ inline int ApplyMainWindowStrings(
 #endif
   strings.set_daemon(Text(localization::enable_daemon[language]));
   strings.set_auto_download_updates(Text(localization::auto_download_updates[language]));
-#ifdef __APPLE__
-  strings.set_auto_download_updates_hint(Text(localization::macos_auto_download_updates_hint[language]));
+#ifdef _WIN32
+  strings.set_auto_download_updates_hint(Text(localization::windows_auto_download_updates_hint[language]));
 #else
   strings.set_auto_download_updates_hint(Text(localization::auto_download_updates_hint[language]));
 #endif
@@ -422,6 +423,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_confirm_disconnect(
       Text(localization::stream_confirm_disconnect[language]));
   strings.set_automatic_lock_description(Text(localization::stream_automatic_lock[language]));
+  strings.set_lock_remote(Text(localization::lock_remote[language]));
   strings.set_lock_and_disconnect(Text(localization::stream_lock_and_disconnect[language]));
   strings.set_other_controllers(Text(localization::stream_other_controllers[language]));
   strings.set_requesting_lock(Text(localization::stream_requesting_lock[language]));
