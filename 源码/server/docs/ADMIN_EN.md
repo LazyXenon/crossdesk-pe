@@ -2,7 +2,7 @@
 
 [Project overview](../README_EN.md) · [中文](ADMIN.md)
 
-[Enable the dashboard](#admin) · [Separate admin port](#separate-port) · [Risk controls](#device-risk-controls) · [Daily activity](#daily-active-controllers) · [Authentication](#refresh-and-authentication) · [Device data requests](#device-data-requests)
+[Enable the dashboard](#admin) · [Separate admin port](#separate-port) · [Risk controls](#device-risk-controls) · [Daily activity](#daily-active-controllers) · [Connection quality](#connection-quality) · [Authentication](#refresh-and-authentication) · [Device data requests](#device-data-requests)
 
 <a id="admin"></a>
 
@@ -49,6 +49,8 @@ The dedicated listener has its own I/O thread, 16 connection slots and reserved 
 Open **Server resources** to see host and process CPU (100% per core for the process), available and total host memory, process RSS, default IPv4 interface traffic, open file descriptors and signaling connections. On Linux, host and network metrics reflect the namespaces visible to the service. Rates require two consecutive samples. Unavailable readings appear as `—`. Only authenticated admin responses include these metrics.
 
 Open **Settings → Change connection limit** to apply a new admission limit immediately and persist it in SQLite. Existing deployments initially use `CROSSDESK_MAX_CONNECTIONS`. **Use startup default** clears the override. The console reads back the effective limit from the running server and identifies its source as a saved override, a valid environment variable, or the built-in default when the variable is absent or invalid. It also indicates when the process file descriptor budget caps the limit. Lowering the limit preserves existing connections and pauses new admissions until usage falls below the new limit.
+
+**Maximum allowed** tracks the process file descriptor soft limit. Click **Refresh** or enable auto-refresh to update the displayed capacity and input range without losing unsaved input. If the maximum falls to zero, admissions pause and the configured value stays intact. Once capacity returns, the lower of the configured value and the current maximum applies.
 
 If a full shared listener prevents dashboard access, use SSH and the host's SQLite CLI against the **live, mounted database**. Replace the path and example value with the actual database and desired limit (1–65536, or 0 to restore the environment default). The maintenance loop picks up the change, normally within about five seconds, and applies the file descriptor ceiling.
 
@@ -100,6 +102,25 @@ Ending a session preserves that day's count. A maintenance task runs about every
 Collection starts when the feature is enabled: earlier dates display `—`, and the first day is marked partial. Only today and yesterday are retained. Admin `/api/admin/stats` and `/api/admin/overview` expose counts and coverage in `stats.daily_active_controllers`; the public stats API keeps its existing fields.
 
 Web and CLI temporary identities, presence and historical associations are removed on disconnect, so they leave no offline device entry. Today's and yesterday's activity contributions are preserved. Background batches clean legacy and interrupted offline temporary records.
+
+### Connection quality
+
+**Overview → Connection quality** offers Today, Yesterday and Last 7 days (including today). Each successful join with a new `route_generation` counts once on its start date in Beijing time (UTC+8). A new join from the same device counts again. Logins, failed authentication and resumed sessions add no joins.
+
+| Metric | Numerator | Denominator |
+| --- | --- | --- |
+| Ever direct | Initially direct connections plus connections upgraded to direct | Connections with a reported route |
+| Initially direct | Connections whose first route was direct | Connections with a reported route |
+| Relay to direct | Initially relayed connections that switched to direct at least once | Initially relayed connections |
+| Route coverage | Connections with a reported route | All new joins |
+
+A zero denominator displays as `—`. The seven-day view sums counts before calculating rates. The distribution bar includes all joins and shows unreported routes separately. Direct routes include LAN and IPv6 paths. Relay counts include forced TURN. Route reports alone cannot identify attempts or successes of the active UDP hole-punching algorithm.
+
+Counters follow the first peer to report a valid route. Duplicate reports, reports from the other peer and further route changes after a direct route add no counts. Later upgrades count toward the original join date. The live session view still prefers the host’s current route. After a server restart, restored connections only update the live route.
+
+Admin endpoints `/api/admin/stats` and `/api/admin/overview` return `today`, `yesterday` and `last_7_days` in `stats.connection_stats`. Each period includes `total`, `initial_direct`, `initial_relay`, `relay_to_direct` and `partial`. Periods entirely before collection began return `null`. Public statistics omit this data.
+
+The dashboard reads live counters from memory. The server saves changed days in a batch every five minutes and on normal shutdown. A crash can lose changes since the last successful save. SQLite retains 90 calendar days of daily aggregates without device IDs, IP addresses or individual route records.
 
 ### Refresh and authentication
 

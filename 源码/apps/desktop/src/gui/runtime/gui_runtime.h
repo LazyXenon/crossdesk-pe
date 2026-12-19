@@ -223,6 +223,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandlePrivacy();
   void SyncPrivacyScreenSettings();
   void HandleScreenLock();
+  bool PrivacyDisplaysOff() const;
   bool HasOtherLockControllers() const {  // Caller holds connection_status_mutex_.
 #ifdef _WIN32
     if (frontend_lan_controller_ || (unattended_host_ && id_router_.HasGuiSessions())) return true;
@@ -297,7 +298,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandleDisplayResolutionChanges();
   void RestoreHostDisplayResolutions(bool force = false);
   bool ApplyHostDisplayResolution(const DisplayResolutionChange& change,
-                                  std::optional<DisplayResolution> pixel_size = std::nullopt);
+                                  std::optional<DisplayResolution> pixel_size = std::nullopt,
+                                  DisplayResolutionRestoration::Restore* rollback = nullptr);
   void BeginDisplayResolutionStartup(const std::string& id, PeerEventHandler* source);
   void ReceiveDisplayResolutionStartup(const std::string& id, PeerEventHandler* source,
       std::vector<DisplayResolutionPreference> preferences);
@@ -312,10 +314,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   void WaitForSessionCleanup();
   std::shared_ptr<RemoteSession> FindRemoteSession(
       const std::string& remote_id);
+  enum class KeyboardSource { Physical, RemoteCommand };
   // UI thread: send mapped mouse/keyboard input to the current control target,
   // or every connected session while that target leads DeskHub group control.
   void SendRemoteInput(RemoteAction action, float wheel_delta = 0,
-                       bool precise_scroll = false, const std::string& relay_target = {});
+                       bool precise_scroll = false, const std::string& relay_target = {},
+                       KeyboardSource source = KeyboardSource::Physical);
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
   DesktopAutomation desktop_automation_;
@@ -364,6 +368,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   PrivacyController privacy_;
   // Set before initializing callbacks; immutable for the process lifetime.
   bool unattended_host_ = false;
+#if CROSSDESK_HAS_DEVICE_CLI
+  bool UpdateMaintenanceActive() const;
+  bool device_cli_only_ = false;
+#endif
   bool managed_host_frontend_ = false;
   bool UsesHostMirror(const std::string& id) const;
 #ifdef _WIN32
@@ -407,7 +415,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   static HostPlatform ClientPlatform();
   bool SupportsClipboardWriteAck() const;
   nlohmann::json BuildHostInformation(bool advertise_trust = false,
-      const std::vector<DisplayResolutionPreference>& preferences = {});
+      const std::vector<DisplayResolutionPreference>& preferences = {},
+      const std::vector<DisplayResolutionInfo>* resolutions = nullptr);
   void RefreshHostCapabilities();
   void AnnounceHostCapabilities(const std::string& id);
   void SendHostInformation(const std::string& id, nlohmann::json information);
@@ -459,7 +468,6 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ForwardUserSessionData(const std::string& id, const std::string& stream,
                               const char* data, size_t size, bool trusted);
   void PublishLocalHostStatus();
-  bool UpdateMaintenanceActive() const;
   void SendLocalHostHello();
   bool SendLocalHostCommand(nlohmann::json message);
 #endif
@@ -473,6 +481,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   AnnouncementInbox announcements_;
   PrivacySessionPolicy privacy_sessions_;
   DisconnectLockPolicy disconnect_lock_;
+#ifdef _WIN32
+  std::shared_ptr<void> privacy_restore_hold_;  // connection_status_mutex_
+#endif
   struct PendingDisconnectLock {
     std::string id;
     uint32_t request;
@@ -488,7 +499,16 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::weak_ptr<PeerEventHandler> source;
     DisplayResolutionChange change;
     uint64_t epoch;
+    uint64_t next_check = 0;
+#ifdef _WIN32
+    uint64_t verify_until = 0;
+    DisplayResolutionRestoration::Restore rollback;
+#endif
   };
+#ifdef _WIN32
+  bool VerifyWindowsDisplayResolution(PendingDisplayResolution& command, RemoteAction& reply);
+#endif
+  static constexpr size_t kMaxDisplayResolutionCommands = 32;
   std::mutex display_resolution_commands_mutex_;
   std::deque<PendingDisplayResolution> display_resolution_commands_;
   struct InitialDisplayResolutions {
@@ -500,6 +520,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   uint64_t next_display_resolution_startup_ = 0;
   std::vector<DisplayResolutionInfo> last_display_resolutions_;
   uint64_t next_display_resolution_poll_ = 0;
+#ifdef _WIN32
+  std::atomic<bool> display_geometry_changed_{false};
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
   uint64_t last_randr_generation_ = 0;
 #endif

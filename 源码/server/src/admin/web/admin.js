@@ -149,7 +149,7 @@
       'Signing in…': '正在登录…',
       'A live view of your clients and remote connections.': '实时掌握客户端在线状态与远程连接情况。',
       'Settings': '设置',
-      'Refresh preferences apply to Overview and Server resources in this browser.': '设置保存在当前浏览器，同时用于运行概览和服务器资源页。',
+      'Refresh preferences apply to Overview, Server resources and connection limits in this browser.': '设置保存在当前浏览器，适用于运行概览、服务器资源和信令连接上限。',
       'Auto-refresh': '自动刷新',
       'Refresh interval': '刷新间隔',
       'Manual refresh': '手动刷新',
@@ -189,6 +189,23 @@
       'CLI': '命令行端',
       'Active sessions': '活动会话',
       'Client overview': '客户端概览',
+      'Connection quality': '连接质量',
+      'Period': '统计时段',
+      'Today': '今日',
+      'Yesterday': '昨日',
+      'Last 7 days': '近 7 天',
+      'Ever direct': '曾经直连率',
+      'Initially direct': '首次直连率',
+      'Relay to direct': '中继转直连率',
+      'Route coverage': '线路上报覆盖率',
+      'New joins': '新连接',
+      'Used direct': '曾直连',
+      'Relay only': '仅中继',
+      'No data for this period': '该时段尚未开始采集',
+      'Partial data since {time}': '自 {time} 起采集，覆盖部分时段',
+      'Each new join counts once on its start date in Beijing time. Resuming a session adds no new join. The last 7 days include today.': '每次成功加入远控会话计一次，按北京时间归入发起日，恢复会话不重复计数。近 7 天含今日。',
+      'We follow the first peer to report a route. Direct rates use reported connections. Ever direct includes initial and later direct routes, including LAN connections.': '统计跟踪最先上报线路的一端。两项直连率以已上报线路的连接为分母。曾经直连包含首次直连与后续转直连，也包括局域网直连。',
+      'Relay upgrades count connections that became direct among those initially relayed. Coverage is the share of joins with a route report. A dash means no sample.': '中继转直连率表示初始中继的连接中曾转为直连的比例。上报覆盖率表示所有新连接中已上报线路的比例。无样本时显示 —。',
       'Beijing time · resets at 00:00': '北京时间 · 每日 00:00 划分',
       'Counting rules': '统计口径',
       'Online now': '当前在线',
@@ -333,6 +350,7 @@
       try { localStorage.setItem(languageStorageKey, language); } catch (_) {}
       translatePage();
       revealActiveNavLink();
+      renderConnectionQuality();
       updateRefreshControls();
       renderResources(currentResources);
       updateRefreshTime();
@@ -411,7 +429,13 @@
     let listRefreshSerial = 0;
     let listRefreshInFlight = false;
     let listRefreshPending = false;
-    const refreshPage = {overview: refreshLists, resources: refreshResources}[currentPage];
+    const refreshPage = {
+      overview: refreshLists,
+      resources: refreshResources,
+      settings: () => {
+        if (!document.getElementById('settings-access').hidden) refreshResources();
+      }
+    }[currentPage];
     const refreshStorageKey = 'crossdesk-admin-refresh';
     const autoRefreshInput = document.getElementById('settings-auto-refresh');
     const refreshIntervalSelect = document.getElementById('settings-refresh-interval');
@@ -518,6 +542,8 @@
     }
 
     function showLogin(message, values = {}) {
+      connectionStats = null;
+      renderConnectionQuality();
       ++runtimeGeneration;
       for (const panel of runtimePanels) panel.replaceChildren();
       document.getElementById('auth-loading').classList.add('hidden');
@@ -1120,7 +1146,10 @@
     let currentResources = null;
     let savingCapacity = false;
     let resourceRefreshSerial = 0;
-    const resourceRefreshButton = document.getElementById('resource-refresh');
+    const resourceRefreshButton = document.getElementById(
+      currentPage === 'settings' ? 'capacity-refresh' : 'resource-refresh');
+    const capacityLoadError = 'Unable to load the connection limit. Reload this page to retry.';
+    const capacityRangeError = 'Enter a whole number from 1 to {ceiling}.';
 
     async function readServerSnapshot() {
       const path = currentPage === 'settings' ? '/api/admin/capacity' : '/api/admin/resources';
@@ -1140,11 +1169,13 @@
         const data = await readServerSnapshot();
         if (!data || serial !== resourceRefreshSerial) return false;
         renderResources(data);
+        if (document.getElementById('dashboard-error').dataset.i18n === capacityLoadError)
+          setMessage('dashboard-error', '');
         setMessage('resource-error', '');
         return true;
       } catch (_) {
         if (serial === resourceRefreshSerial) {
-          if (currentPage === 'settings') setMessage('dashboard-error', 'Unable to load the connection limit. Reload this page to retry.');
+          if (currentPage === 'settings') setMessage('dashboard-error', capacityLoadError);
           else setMessage('resource-error', 'Connection error');
         }
         return false;
@@ -1155,14 +1186,22 @@
 
     resourceRefreshButton.addEventListener('click', refreshResources);
 
+    function updateCapacityControls() {
+      const disabled = savingCapacity || !currentResources?.limit_ceiling;
+      for (const control of document.getElementById('capacity-form').elements)
+        control.disabled = disabled;
+      document.getElementById('capacity-default').disabled = disabled || !currentResources?.limit_overridden;
+    }
+
     function renderResources(data) {
       currentResources = data;
       const display = (id, text) => { document.getElementById('resource-' + id).textContent = text; };
       const number = (value, digits = 0) => Number.isFinite(value)
         ? value.toLocaleString(locale(), {maximumFractionDigits: digits}) : '—';
       if (currentPage === 'settings') {
-        document.getElementById('capacity-settings').hidden = !data?.limit_ceiling;
-        if (data?.limit_ceiling) {
+        const available = Number.isInteger(data?.limit_ceiling);
+        document.getElementById('capacity-settings').hidden = !available;
+        if (available) {
           document.getElementById('capacity-effective').textContent = number(data.connection_limit);
           const sources = {override: 'Admin override', environment: 'Environment variable', builtin: 'Built-in default'};
           document.getElementById('capacity-source').textContent = t(sources[data.limit_source] || '—');
@@ -1173,9 +1212,12 @@
           if (capped) setMessage('capacity-fd-limit', 'The configured limit of {configured} is capped by the file descriptor budget.',
             {configured: number(data.configured_limit)});
           const input = document.getElementById('capacity-input');
+          if (input.max !== String(data.limit_ceiling) &&
+              document.getElementById('capacity-status').dataset.i18n === capacityRangeError)
+            setMessage('capacity-status', '');
           input.max = data.limit_ceiling;
           input.placeholder = data.configured_limit;
-          document.getElementById('capacity-default').disabled = savingCapacity || !data.limit_overridden;
+          updateCapacityControls();
         }
         return;
       }
@@ -1209,13 +1251,16 @@
       savingCapacity = true;
       const serial = ++resourceRefreshSerial;
       const form = document.getElementById('capacity-form');
-      for (const control of form.elements) control.disabled = true;
+      resourceRefreshButton.disabled = true;
+      updateCapacityControls();
       setMessage('capacity-status', '');
       let saved = false;
       try {
         const latest = await readServerSnapshot();
         if (!latest || serial !== resourceRefreshSerial) return;
         renderResources(latest);
+        if (!latest.limit_ceiling) return;
+        if (limit !== null && limit > latest.limit_ceiling) throw new Error('invalid_capacity');
         const next = Math.min(limit ?? latest.environment_limit, latest.limit_ceiling);
         if (next < latest.connections && next < latest.connection_limit &&
             !confirm(t('Lower the limit below the current connection count? Existing connections will stay online. New connections will wait.'))) return;
@@ -1246,12 +1291,12 @@
           return;
         }
         setMessage('capacity-status', error.message === 'invalid_capacity'
-          ? 'Enter a whole number from 1 to {ceiling}.' : 'Unable to save the limit. Refresh and retry.',
+          ? capacityRangeError : 'Unable to save the limit. Refresh and retry.',
           {ceiling: currentResources?.limit_ceiling ?? '—'});
       } finally {
         savingCapacity = false;
-        for (const control of form.elements) control.disabled = false;
-        document.getElementById('capacity-default').disabled = !currentResources?.limit_overridden;
+        resourceRefreshButton.disabled = false;
+        updateCapacityControls();
       }
     }
 
@@ -1260,6 +1305,57 @@
       void saveCapacity(document.getElementById('capacity-input').valueAsNumber);
     });
     document.getElementById('capacity-default').addEventListener('click', () => { void saveCapacity(null); });
+
+    let connectionStats = null;
+    let qualityPeriod = 'today';
+    const qualityButtons = document.querySelectorAll('.quality-periods button');
+    qualityButtons.forEach(button => button.addEventListener('click', () => {
+      qualityPeriod = button.dataset.period;
+      qualityButtons.forEach(item => {
+        const active = item.dataset.period === qualityPeriod;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      });
+      renderConnectionQuality();
+    }));
+
+    function renderConnectionQuality() {
+      document.getElementById('connection-quality').classList.toggle('hidden', !connectionStats);
+      if (!connectionStats) return;
+      const period = connectionStats[qualityPeriod];
+      const {total = 0, initial_direct = 0, initial_relay = 0, relay_to_direct = 0} = period ?? {};
+      const reported = initial_direct + initial_relay;
+      const direct = initial_direct + relay_to_direct;
+      const relay = initial_relay - relay_to_direct;
+      const unknown = total - reported;
+      function showRate(id, n, d) {
+        const element = document.getElementById(id);
+        element.textContent = d ? (100 * n / d).toFixed(1) + '%' : '—';
+        element.title = d ? n.toLocaleString(locale()) + ' / ' + d.toLocaleString(locale()) : '';
+      }
+      showRate('quality-direct', direct, reported);
+      showRate('quality-initial', initial_direct, reported);
+      showRate('quality-upgrade', relay_to_direct, initial_relay);
+      showRate('quality-coverage', reported, total);
+      for (const [name, value] of Object.entries({total, 'direct-count': direct,
+          'relay-count': relay, 'unknown-count': unknown})) {
+        setMetric('quality-' + name, period ? value.toLocaleString(locale()) : '—');
+      }
+      const sizes = [direct, relay, unknown];
+      document.querySelectorAll('.quality-bar span').forEach((segment, index) => {
+        segment.style.flexGrow = sizes[index];
+      });
+      if (!period) {
+        setMessage('quality-note', 'No data for this period');
+      } else if (period.partial) {
+        const time = new Intl.DateTimeFormat(locale(), {timeZone: 'Asia/Shanghai',
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        }).format(new Date(connectionStats.started_at * 1000));
+        setMessage('quality-note', 'Partial data since {time}', {time});
+      } else {
+        setMessage('quality-note', '');
+      }
+    }
 
     function applyStats(stats) {
       if (stats.server_version) {
@@ -1271,6 +1367,8 @@
       setMetric('metric-web', stats.online_web_client_count);
       setMetric('metric-cli', stats.online_cli_client_count ?? 0);
       setMetric('metric-sessions', stats.active_connection_count);
+      connectionStats = stats.connection_stats;
+      renderConnectionQuality();
       const daily = stats.daily_active_controllers;
       for (const kind of ['pc', 'mobile', 'web', 'cli']) {
         for (const period of ['today', 'yesterday']) {

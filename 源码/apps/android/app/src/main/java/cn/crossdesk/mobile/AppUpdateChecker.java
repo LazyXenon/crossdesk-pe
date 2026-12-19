@@ -16,6 +16,7 @@ final class AppUpdateChecker {
     private long generation;
     Status status = Status.IDLE;
     String availableVersion = "";
+    AppUpdatePackage updatePackage;
 
     AppUpdateChecker(String currentVersion, Runnable changed) {
         this(currentVersion, RemoteVersionCheck.ReleaseRequest::start,
@@ -59,6 +60,7 @@ final class AppUpdateChecker {
                 status = Status.FAILED;
             } else {
                 availableVersion = result;
+                updatePackage = updateAvailable() ? AppUpdatePackage.fromManifest(data, result) : null;
                 status = updateAvailable() ? Status.AVAILABLE : Status.UP_TO_DATE;
             }
             changed.run();

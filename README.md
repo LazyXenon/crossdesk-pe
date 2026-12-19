@@ -1,6 +1,6 @@
 # CrossDesk PE
 
-这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.12PE`。项目提供 Windows x64 安装程序和 Android arm64 客户端，两份产物读同一张配置表、连同一台信令服务器。
+这是基于 CrossDesk 的自托管定制版，当前版本 `1.7.13PE`。项目提供 Windows x64 安装程序和 Android arm64 客户端，两份产物读同一张配置表、连同一台信令服务器。
 
 ## 本版特性
 
@@ -11,8 +11,8 @@
 5. 安装器自带 VB-CABLE 虚拟声卡驱动包与连接解锁所需组件，装完即可用远端麦克风与锁屏解锁。
 6. 安装与卸载前自动结束后台进程，覆盖升级更顺畅。
 7. 卸载时可选同时清除本地数据，包括设备 ID、访问密码、可信设备、设置与连接记录。
-8. 服务端跟随上游 `crossdesk-server v1.1.53`；客户端基线为 `v1.7.12`，新增手机双向同步剪贴板文本、虚拟鼠标跟随指针与自定义游戏布局、桌面墙跨应用接管与本机文件粘贴、多人各自选择显示器、预览远端光标、可选 Roughtime 网络校时，并改进文件传输、音视频、输入与分辨率恢复。
-9. 桌面、Android、鸿蒙版本号统一为 `1.7.12PE`。
+8. 服务端跟随上游 `crossdesk-server v1.1.54`；客户端基线为 `v1.7.13-2`，新增边传文件边远控、弱网连接与音视频恢复、多屏公平分配带宽、自定义按键映射、外接键盘远端选词、桌面游戏模式、Android 触控笔与全屏会话独立旋转，并新增越南语、统一设备管理命令和动态画面调节。
+9. 桌面、Android、鸿蒙版本号统一为 `1.7.13PE`。
 
 ## 上手顺序
 
@@ -30,7 +30,7 @@ README 不预置真实域名、服务器地址或证书，请按你自己的部�
 
 ## 界面截图
 
-以下三张取自 CrossDesk 上游文档的中文界面示例，使用演示数据。来源见 [上游截图目录](https://github.com/kunkundi/crossdesk/tree/7c6cdb8/docs/images)。
+以下三张取自 CrossDesk 上游文档的中文界面示例，使用演示数据。来源见 [上游截图目录](https://github.com/kunkundi/crossdesk/tree/a3e9a43/docs/images)。
 
 ### 桌面主界面
 
@@ -46,8 +46,8 @@ README 不预置真实域名、服务器地址或证书，请按你自己的部�
 
 ## 上游与授权
 
-- 主项目 [kunkundi/crossdesk](https://github.com/kunkundi/crossdesk)，GPL-3.0-only。本项目的上游参考版本为 [`v1.7.12`](https://github.com/kunkundi/crossdesk/releases/tag/v1.7.12)（提交 [`7c6cdb8`](https://github.com/kunkundi/crossdesk/commit/7c6cdb8)），在此基础上包含本地修改。
-- MiniRTC [kunkundi/minirtc](https://github.com/kunkundi/minirtc)，LGPL-3.0-only。本版本使用的 MiniRTC 提交为 [`ff248d3`](https://github.com/kunkundi/minirtc/commit/ff248d3724b86b2ad19f49ec7395c6be112b126e)。此树包含本地 TLS 信任配置修改（编译期内置根证书）。
+- 主项目 [kunkundi/crossdesk](https://github.com/kunkundi/crossdesk)，GPL-3.0-only。本项目的上游参考版本为 [`v1.7.13-2-20261219`](https://github.com/kunkundi/crossdesk/releases/tag/v1.7.13-2-20261219)（提交 [`a3e9a43`](https://github.com/kunkundi/crossdesk/commit/a3e9a43d6a58842789bedf31dfb639f565ee5c81)），在此基础上包含本地修改。
+- MiniRTC [kunkundi/minirtc](https://github.com/kunkundi/minirtc)，LGPL-3.0-only。本版本使用的 MiniRTC 提交为 [`08d6339`](https://github.com/kunkundi/minirtc/commit/08d63398440b9205fadd826e7a871fc0d2950635)。此树包含本地 TLS 信任配置修改（编译期内置根证书）。
 - 著作权归各原作者。保留 [CrossDesk 许可证](源码/LICENSE)、MiniRTC 许可及随各依赖提供的告知文件。发布二进制时，应同时公开该二进制对应的完整源码、实际修改与构建方法。
 
 公开仓库不包含实际部署使用的根证书、服务器配置或安装包。签名文件、服务器私钥、设备身份和日志都排除在外；请用你自己的服务器配置和公开根证书在本地构建。

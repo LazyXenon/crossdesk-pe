@@ -20,6 +20,7 @@
 #include "libyuv.h"
 #include "rd_log.h"
 #include "windows_thread_dpi.h"
+#include "../privacy/privacy_display_off.h"
 #include "../virtual_display/usbmmidd_virtual_display.h"
 
 namespace crossdesk {
@@ -133,8 +134,9 @@ int ScreenCapturerDxgi::Start(bool show_cursor) {
   cpu_readback_monitors_.clear();
 
   if (!CreateDuplicationForMonitor(monitor_index_)) {
-    LOG_ERROR("DXGI: create duplication failed for monitor {}",
-              monitor_index_.load());
+    if (RequestedFallback() == ScreenCaptureMethod::Auto)
+      LOG_ERROR("DXGI: create duplication failed for monitor {}",
+                monitor_index_.load());
     return -1;
   }
 
@@ -309,6 +311,22 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
     return false;
   }
 
+  DXGI_ADAPTER_DESC adapter_desc{};
+  output_adapter->GetDesc(&adapter_desc);
+  DXGI_OUTPUT_DESC output_desc{};
+  const bool has_output_desc =
+      SUCCEEDED(outputs_[monitor_index]->GetDesc(&output_desc));
+  software_cursor_output_ =
+      has_output_desc && IsUsbmmiddDisplayDevice(output_desc.DeviceName);
+  // NVIDIA can fault in a D3D11 fence wait after the first successful
+  // duplication of the isolated IDD. Select GDI before creating that device.
+  if (software_cursor_output_ && adapter_desc.VendorId == 0x10de &&
+      GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated) {
+    LOG_INFO("DXGI: requesting GDI for the NVIDIA privacy display");
+    requested_fallback_ = ScreenCaptureMethod::Gdi;
+    return false;
+  }
+
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG
   flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -357,18 +375,11 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
              monitor_index, static_cast<int>(desc.ModeDesc.Format),
              hdr_white_scale_ * 80.0f);
   }
-  DXGI_ADAPTER_DESC adapter_desc{};
-  output_adapter->GetDesc(&adapter_desc);
   if (cpu_readback_monitors_.count(monitor_index) == 0 &&
       (rotation_ == DXGI_MODE_ROTATION_IDENTITY || rotation_ == DXGI_MODE_ROTATION_UNSPECIFIED)) {
     gpu_frames_ = DxgiNv12Frames::CreateForCapture(
         d3d_device_.Get(), adapter_desc.VendorId, wmf_demand_);
   }
-  DXGI_OUTPUT_DESC output_desc{};
-  const bool has_output_desc =
-      SUCCEEDED(outputs_[monitor_index]->GetDesc(&output_desc));
-  software_cursor_output_ =
-      has_output_desc && IsUsbmmiddDisplayDevice(output_desc.DeviceName);
   int refresh_hz = 0;
   if (has_output_desc) {
     DEVMODEW display_mode{};
@@ -396,6 +407,7 @@ void ScreenCapturerDxgi::ReleaseDuplication() {
   hdr_white_scale_ = 0;
   display_refresh_hz_.store(0, std::memory_order_relaxed);
   requested_fallback_ = ScreenCaptureMethod::Auto;
+  cursor_fallback_ = false;
   wmf_demand_.Reset();
   readback_ = {};
   read_slot_ = pending_readbacks_ = 0;
@@ -626,6 +638,14 @@ void ScreenCapturerDxgi::CaptureLoop() {
     bool remap_hdr = false;
     if (refresh || now >= next_topology_check) {
       next_topology_check = now + std::chrono::milliseconds(500);
+      // ScreenCapturerWin pins the isolated output after the guard has
+      // verified it. Do not let the old session follow the IDD first.
+      const auto isolation = GetWindowsPrivacyOutputState();
+      if (isolation == PrivacyOutputState::transitioning ||
+          (isolation == PrivacyOutputState::isolated && follow_single_output_)) {
+        if (duplication_) ReleaseDuplication();
+        continue;
+      }
       // Capture callbacks can keep arriving even when the encoder can no
       // longer read their textures. Check the device independently of presents.
       const HRESULT device_status = d3d_device_ ? d3d_device_->GetDeviceRemovedReason() : S_OK;
@@ -770,12 +790,13 @@ void ScreenCapturerDxgi::CaptureLoop() {
     };
     Microsoft::WRL::ComPtr<IDXGIResource> desktop_resource;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> acquired_tex;
-    const auto request_wgc_fallback = [&] {
+    const auto request_wgc_fallback = [&](bool cursor = false) {
       acquired_tex.Reset();
       desktop_resource.Reset();
       ReleaseAcquiredFrame();
       pending_readbacks_ = 0;
       cached_frame_valid = false;
+      cursor_fallback_ = cursor;
       requested_fallback_ = ScreenCaptureMethod::Wgc;
       capture_lock.unlock();
       if (callback_)
@@ -865,7 +886,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
     if (cursor_probe_deadline && last_sample >= *cursor_probe_deadline &&
         (hr == DXGI_ERROR_WAIT_TIMEOUT || (SUCCEEDED(hr) && !frame_info.LastPresentTime.QuadPart))) {
       LOG_INFO("DXGI: no confirmed cursor-free desktop before timeout on monitor {}", frame_monitor);
-      request_wgc_fallback();
+      request_wgc_fallback(true);
       continue;
     }
     if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
@@ -926,10 +947,16 @@ void ScreenCapturerDxgi::CaptureLoop() {
 
     const auto cursor = read_cursor();
     if (!show_cursor_.load(std::memory_order_relaxed) && cursor.already_embedded) {
-      if (!software_cursor_output_ && !separate_pointer_visible_.has_value()) {
+      if (!software_cursor_output_) {
+        // GetCursorInfo and the last DXGI pointer update are not atomic.
+        // A transient hidden plane can overlap the first visible OS cursor.
+        // Never publish the ambiguous desktop. Wait for a clean present,
+        // with a single deadline even if more hidden updates arrive.
         if (!cursor_probe_deadline) {
-          cursor_probe_deadline = last_sample + std::chrono::milliseconds(500);
-          LOG_DEBUG("DXGI: waiting for pointer-plane metadata on monitor {}", frame_monitor);
+          const int grace_ms = separate_pointer_visible_.has_value() ? 120 : 500;
+          cursor_probe_deadline = last_sample + std::chrono::milliseconds(grace_ms);
+          LOG_DEBUG("DXGI: waiting for a clean cursor-free present on monitor {} ({} ms)",
+                    frame_monitor, grace_ms);
         }
         if (last_sample < *cursor_probe_deadline) {
           pending_readbacks_ = 0;
@@ -946,9 +973,11 @@ void ScreenCapturerDxgi::CaptureLoop() {
       // queue it for an idle repeat. WGC can explicitly exclude the pointer.
       LOG_INFO("DXGI: requesting cursor-free capture for monitor {}", frame_monitor);
       last_outcome = DxgiAcquireOutcome::kError;
-      request_wgc_fallback();
+      request_wgc_fallback(true);
       continue;
     }
+    if (cursor_probe_deadline)
+      LOG_DEBUG("DXGI: confirmed cursor-free present on monitor {}", frame_monitor);
     cursor_probe_deadline.reset();
     ID3D11Texture2D* sdr_texture = acquired_tex.Get();
     if (hdr_tone_mapper_) {

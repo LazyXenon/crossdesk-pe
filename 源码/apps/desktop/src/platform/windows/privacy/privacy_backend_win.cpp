@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "../screen_capturer/dxgi_cursor_state.h"
 #include "../windows_thread_dpi.h"
 #include "privacy_backend.h"
 #include "privacy_band_guard.h"
@@ -94,11 +95,12 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     if (GetSystemMetrics(SM_REMOTESESSION)) {
       return {false, false, "Privacy screen requires a local console session"};
     }
-    if (!IsWindowsPrivacyDesktopAvailable()) {
+    bool locked = false;
+    if (!IsWindowsPrivacyDesktopAvailable(display_off, &locked)) {
       return {false, false,
               "Privacy screen requires the unlocked Default desktop"};
     }
-    if (display_off) return {true, true, "Virtual display privacy available"};
+    if (display_off) return {true, true, "Virtual display privacy available", locked};
     QUERY_USER_NOTIFICATION_STATE shell_state{};
     if (FAILED(SHQueryUserNotificationState(&shell_state)) ||
         shell_state == QUNS_RUNNING_D3D_FULL_SCREEN) {
@@ -131,7 +133,10 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       return false;
     }
     hotkey_ = true;
-    if (!text.display_off && !cursor_guard_.Start(error)) return false;
+    if (!text.display_off) {
+      WaitForHostCursor();
+      if (!cursor_guard_.Start(error)) return false;
+    }
     block_input_ = block_input;
     if (block_input && !input_guard_.Start(sink_, kEmergency, error))
       return false;
@@ -200,14 +205,9 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   }
 
   PrivacyHealth Poll() override {
-    MSG message{};
     // Keep cleanup and health checks moving even under sustained input.
-    for (int i = 0; i < 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i) {
-      if (message.message == WM_QUIT)
-        health_error_ =
-            "Privacy message thread is exiting";
-      TranslateMessage(&message);
-      DispatchMessageW(&message);
+    for (int i = 0; i < 64; ++i) {
+      if (!PumpMessage()) break;
     }
     if (emergency_) {
       emergency_ = false;
@@ -222,7 +222,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       const auto now = GetTickCount64();
       if (!last_check_ || now - last_check_ >= 100) {
         last_check_ = now;
-        if (!IsWindowsPrivacyDesktopAvailable())
+        if (!IsWindowsPrivacyDesktopAvailable(true))
           return {"The local Windows desktop is no longer available", false};
       }
       return display_off_.Poll();
@@ -239,6 +239,29 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   }
 
  private:
+  bool PumpMessage() {
+    MSG message{};
+    if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) return false;
+    if (message.message == WM_QUIT) {
+      health_error_ = "Privacy message thread is exiting";
+      return false;
+    }
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+    return true;
+  }
+
+  void WaitForHostCursor() {
+    // Only the privacy thread can wait while the GUI exchanges cursor
+    // ownership with the persistent host on subsequent ticks.
+    const auto& cursor = SharedDxgiCursorState();
+    const auto deadline = GetTickCount64() + 1000;
+    while (!emergency_ && health_error_.empty() && GetTickCount64() < deadline &&
+           cursor.ExternalControllerAvailable() && !cursor.ExternalCursorHidden()) {
+      if (!PumpMessage()) Sleep(10);
+    }
+  }
+
   // The broker reconciles hotplug asynchronously; while it does, coverage
   // cannot be verified. Preserve intent for a bounded time only: a broker that
   // never settles must not keep privacy "on" without any verification.
@@ -266,6 +289,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
           false};
     }
     std::string cursor_error;
+    if (cursor_guard_.delegated()) WaitForHostCursor();
     if (!cursor_guard_.Healthy(cursor_error)) return {cursor_error, false};
     QUERY_USER_NOTIFICATION_STATE shell_state{};
     if (FAILED(SHQueryUserNotificationState(&shell_state)) ||
@@ -455,7 +479,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
 
 }  // namespace
 
-bool IsWindowsPrivacyDesktopAvailable() {
+bool IsWindowsPrivacyDesktopAvailable(bool display_off, bool* locked) {
   // LockApp can display the lock screen while OpenInputDesktop still reports
   // Default. Desktop-name checks alone are NOT a session-unlocked check.
   DWORD session = 0;
@@ -468,11 +492,15 @@ bool IsWindowsPrivacyDesktopAvailable() {
                                    WTSSessionInfoEx, &buffer, &bytes))
     return false;
   const auto info = reinterpret_cast<WTSINFOEXW*>(buffer);
-  const bool unlocked =
-      bytes >= sizeof(WTSINFOEXW) && info->Level == 1 &&
-      info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_UNLOCK;
+  const bool active = bytes >= sizeof(WTSINFOEXW) && info->Level == 1 &&
+                      info->Data.WTSInfoExLevel1.SessionState == WTSActive;
+  const auto flags = active ? info->Data.WTSInfoExLevel1.SessionFlags : WTS_SESSIONSTATE_UNKNOWN;
   WTSFreeMemory(buffer);
-  if (!unlocked) return false;
+  // Only physical output isolation is independent of the input desktop.
+  // Keep covers and hooks on Default. A UAC desktop is not a locked session.
+  if (locked) *locked = flags == WTS_SESSIONSTATE_LOCK;
+  if (flags == WTS_SESSIONSTATE_LOCK) return display_off;
+  if (flags != WTS_SESSIONSTATE_UNLOCK) return false;
   HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
   if (!input) return false;
   wchar_t input_name[256]{}, thread_name[256]{};

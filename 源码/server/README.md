@@ -9,7 +9,15 @@
 [![Docker Pulls](https://img.shields.io/docker/pulls/crossdesk/crossdesk-server)](https://hub.docker.com/r/crossdesk/crossdesk-server)
 [![License: LGPL v3](https://img.shields.io/badge/license-LGPL--3.0-blue)](LICENSE)
 
-[选择部署方式](#deployment) · [Docker Compose 快速部署](#运行服务) · [连接客户端](#clients) · [管理后台与升级](#admin) · [状态接口](#stats) · [维护与排查](#operations) · [源码构建](#build)
+[用 AI 部署](#ai-deployment) · [选择部署方式](#deployment) · [Docker Compose 快速部署](#运行服务) · [连接客户端](#clients) · [管理后台与升级](#admin) · [状态接口](#stats) · [维护与排查](#operations) · [源码构建](#build)
+
+<a id="ai-deployment"></a>
+
+## 用 AI 部署
+
+如果 AI 能读取本仓库，直接复制下面的提示词，替换方括号里的内容。否则，请把 [AI 部署手册](docs/AI_DEPLOYMENT.md) 作为附件或用 Raw 链接一起发给 AI。密码和私钥留在服务器上。
+
+> 请按 `docs/AI_DEPLOYMENT.md` 在 [服务器名称或 SSH 别名] 部署 CrossDesk Server，客户端使用 [公网 IP 或域名] 连接。先检查已有服务和数据。全新安装优先用官方稳定版 Docker Compose，默认关闭管理后台。只问缺少且无法自动确认的信息。完成后给我客户端设置、证书信任步骤和各项验证结果，标明未验证的部分。
 
 ## 组件与能力
 
@@ -103,7 +111,7 @@ Compose 自动生成的证书适用于 `EXTERNAL_IP`。将本次部署的 `${CRO
 
 | 页面 | 用途 |
 | --- | --- |
-| 运行概览 | 电脑、移动端、Web 和 CLI 在线数，控制端日活，筛选客户端及断开活动会话 |
+| 运行概览 | 电脑、移动端、Web 和 CLI 在线数，控制端日活，[直连率与中继转直连率](docs/ADMIN.md#连接质量)，筛选客户端及断开活动会话 |
 | 服务器资源 | CPU、内存、网络流量和信令连接容量 |
 | 数据管理 | 精确查询设备、导出 JSON 摘要、复核管理员密码后清理数据 |
 | 风控管理 | 查看和管理密码认证限制 |

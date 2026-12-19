@@ -13,6 +13,7 @@
 
 #include "absolute_mouse_coordinates.h"
 #include "rd_log.h"
+#include "touch_mouse_promotion.h"
 #include "windows_input_injector.h"
 #include "windows_input_marker.h"
 #include "windows_thread_dpi.h"
@@ -50,28 +51,75 @@ const auto destroy_touch = reinterpret_cast<decltype(&DestroySyntheticPointerDev
     GetProcAddress(user32, "DestroySyntheticPointerDevice"));
 
 bool InjectPointers(HSYNTHETICPOINTERDEVICE device, const POINTER_TYPE_INFO* pointers,
-                    UINT32 count) {
+                    UINT32 count, POINT virtual_origin) {
+  const bool touch = pointers[0].type == PT_TOUCH;
+  const auto& info = touch ? pointers[0].touchInfo.pointerInfo
+                           : pointers[0].penInfo.pointerInfo;
+  // Publish the final, icon-adjusted coordinates before injection: Windows
+  // may call the privacy hook before InjectSyntheticPointerInput returns.
+  if (count == 1 && !(info.pointerFlags & POINTER_FLAG_CANCELED))
+    touch_mouse_promotion.Record(info, virtual_origin, GetTickCount64());
+  else
+    touch_mouse_promotion.Cancel();
   if (inject_touch(device, pointers, count)) return true;
   const auto error = GetLastError();
+  touch_mouse_promotion.Cancel();
   LOG_WARN("Windows pointer injection failed: contacts={}, flags={}, error={}",
-           count, pointers[0].pointerInfo.pointerFlags, error);
+           count, info.pointerFlags, error);
   SetLastError(error);
   return false;
 }
 
+bool BelongsToShell(HWND window) {
+  DWORD shell_pid = 0, pid = 0;
+  GetWindowThreadProcessId(GetShellWindow(), &shell_pid);
+  GetWindowThreadProcessId(window, &pid);
+  return shell_pid && shell_pid == pid;
+}
+
+POINT VirtualDesktopOrigin() {
+  return {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
+}
+
+bool SetAbsoluteMove(MOUSEINPUT& input, POINT point, POINT origin) {
+  const int width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+  const int height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+  if (width <= 0 || height <= 0) return false;
+  input.dx = NormalizeAbsoluteMouseCoordinate(point.x, origin.x, width);
+  input.dy = NormalizeAbsoluteMouseCoordinate(point.y, origin.y, height);
+  input.dwFlags |= MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+  return true;
+}
+
+// Desktop tools such as PecoFence read GetCursorPos on the raw button-down
+// report, before Windows has moved the cursor for the promoted touch.
+void PositionDesktopTouchCursor(HWND hit, POINT point, POINT origin) {
+  const HWND root = GetAncestor(hit, GA_ROOT);
+  wchar_t name[32]{};
+  if (!root || !GetClassNameW(root, name, 32) ||
+      (wcscmp(name, L"Progman") && wcscmp(name, L"WorkerW")) ||
+      !BelongsToShell(root)) return;
+  POINT cursor{};
+  if (!GetCursorPos(&cursor) || (cursor.x == point.x && cursor.y == point.y)) return;
+  for (int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
+    if (GetAsyncKeyState(key) < 0) return;
+  }
+
+  // SetCursorPos cannot carry the marker through the privacy mouse hook.
+  // A failed move must still leave the native contact intact.
+  INPUT move{};
+  move.type = INPUT_MOUSE;
+  move.mi.dwExtraInfo = kInjectedMouseInputMarker;
+  if (SetAbsoluteMove(move.mi, point, origin)) SendInputOnUserDesktop(move);
+}
+
 // A phone may display a 4K desktop in a few hundred points. Even taps on
 // the same icon can then be farther apart than Windows' double-tap radius.
-std::optional<POINT> DesktopIconTarget(POINT point, const POINT* previous) {
-  const HWND list = WindowFromPoint(point);
-  if (!list) return {};
-  const HWND shell = GetShellWindow();
-  DWORD shell_pid = 0, list_pid = 0;
-  GetWindowThreadProcessId(shell, &shell_pid);
-  GetWindowThreadProcessId(list, &list_pid);
-  if (!shell_pid || shell_pid != list_pid) return {};
+std::optional<POINT> DesktopIconTarget(HWND list, POINT point, const POINT* previous) {
   wchar_t name[32]{};
-  if (!GetClassNameW(list, name, 32) || wcscmp(name, L"SysListView32") ||
-      !GetClassNameW(GetParent(list), name, 32) || wcscmp(name, L"SHELLDLL_DefView"))
+  if (!list || !GetClassNameW(list, name, 32) || wcscmp(name, L"SysListView32") ||
+      !GetClassNameW(GetParent(list), name, 32) || wcscmp(name, L"SHELLDLL_DefView") ||
+      !BelongsToShell(list))
     return {};
   const auto apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE) return {};
@@ -110,7 +158,11 @@ bool PlatformMouseController::InjectSingleFinger(HSYNTHETICPOINTERDEVICE device,
   if (phase == TouchPhase::down) {
     const POINT* previous = last_tap_ && now - last_tap_->time <= tap_time
                                 ? &last_tap_->position : nullptr;
-    const auto icon = DesktopIconTarget(raw, previous);
+    const HWND hit = WindowFromPoint(raw);
+    const auto icon = DesktopIconTarget(hit, raw, previous);
+    if (hit && !icon && !pressed_buttons_.load()) {
+      PositionDesktopTouchCursor(hit, raw, virtual_origin);
+    }
     const POINT target = icon.value_or(raw);
     // Scale finger jitter with Windows' icon metric. Only shell icons get
     // this dead zone; drawing surfaces and the start of a marquee stay exact.
@@ -121,7 +173,7 @@ bool PlatformMouseController::InjectSingleFinger(HSYNTHETICPOINTERDEVICE device,
     finger_ = FingerStroke{raw, target, target, threshold, icon.has_value(), now};
   }
   // A remaining finger after a pinch keeps its original native stream.
-  if (!finger_) return InjectPointers(device, &pointer, 1);
+  if (!finger_) return InjectPointers(device, &pointer, 1, virtual_origin);
   auto& stroke = *finger_;
   if (std::abs(raw.x - stroke.down.x) > stroke.drag_threshold.cx ||
       std::abs(raw.y - stroke.down.y) > stroke.drag_threshold.cy)
@@ -136,12 +188,12 @@ bool PlatformMouseController::InjectSingleFinger(HSYNTHETICPOINTERDEVICE device,
       auto move = pointer;
       move.touchInfo.pointerInfo.pointerFlags =
           POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-      if (!InjectPointers(device, &move, 1)) return false;
+      if (!InjectPointers(device, &move, 1, virtual_origin)) return false;
       stroke.last_move = Clock::now();
     }
     std::this_thread::sleep_until(stroke.last_move + std::chrono::milliseconds(16));
   }
-  if (!InjectPointers(device, &pointer, 1)) return false;
+  if (!InjectPointers(device, &pointer, 1, virtual_origin)) return false;
   if (phase == TouchPhase::move && changed) stroke.last_move = Clock::now();
   stroke.last = position;
   if (phase == TouchPhase::up) {
@@ -167,7 +219,7 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
       [](const TouchContact& p) { return p.phase == TouchPhase::cancel; });
   if (cancel_all || !SupportsNativeTouch()) {
     finger_.reset();
-    last_tap_.reset();
+    ClearTouchTapHistory();
     if (device) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(device));
     device = nullptr;
     return cancel_all;
@@ -175,7 +227,7 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
   if (!device) device = create_touch(type, pen ? 1 : kMaxTouchContacts, POINTER_FEEDBACK_DEFAULT);
   if (!device) return false;
   ScopedWindowsPhysicalCoordinates dpi;
-  const POINT virtual_origin{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
+  const POINT virtual_origin = VirtualDesktopOrigin();
   const int left = display.left - virtual_origin.x;
   const int top = display.top - virtual_origin.y;
   POINTER_TYPE_INFO pointers[kMaxTouchContacts]{};
@@ -209,12 +261,17 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
     return InjectSingleFinger(handle, pointers[0], frame.front().phase, virtual_origin);
   finger_.reset();
   last_tap_.reset();
-  return InjectPointers(handle, pointers, static_cast<UINT32>(frame.size()));
+  return InjectPointers(handle, pointers, static_cast<UINT32>(frame.size()), virtual_origin);
 }
 
 PlatformMouseController::PlatformMouseController() {}
 
 PlatformMouseController::~PlatformMouseController() { Destroy(); }
+
+void PlatformMouseController::ClearTouchTapHistory() {
+  last_tap_.reset();
+  touch_mouse_promotion.Cancel();
+}
 
 int PlatformMouseController::Init(std::vector<DisplayInfo> display_info_list) {
   std::lock_guard<std::mutex> lock(display_info_mutex_);
@@ -241,7 +298,7 @@ void PlatformMouseController::UpdateDisplayInfoList(
 
 int PlatformMouseController::Destroy() {
   finger_.reset();
-  last_tap_.reset();
+  ClearTouchTapHistory();
   if (touch_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(touch_device_));
   touch_device_ = nullptr;
   if (pen_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(pen_device_));
@@ -286,12 +343,11 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
   geometry_lock.unlock();
 
   INPUT ip = {0};
-  ScopedWindowsPhysicalCoordinates physical_coordinates;
-
   if (remote_action.type != ControlType::mouse) return 0;
   if (!std::isfinite(remote_action.m.x) || !std::isfinite(remote_action.m.y))
     return -1;
   ip.type = INPUT_MOUSE;
+  POINT position{};
   if (remote_action.m.relative) {
     // Position-free packet: only the displacement applies, the pointer is never warped.
     if (!std::isfinite(remote_action.m.dx) || !std::isfinite(remote_action.m.dy))
@@ -304,8 +360,12 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       ip.mi.dwFlags = MOUSEEVENTF_MOVE;
     }
   } else {
-    ip.mi.dx = MouseDisplayCoordinate(remote_action.m.x, display.left, display.width);
-    ip.mi.dy = MouseDisplayCoordinate(remote_action.m.y, display.top, display.height);
+    const auto bounds = GetWindowsInputDisplayBounds(display);
+    if (!bounds) return -1;
+    position.x = MouseDisplayCoordinate(remote_action.m.x, bounds->left,
+                                        bounds->right - bounds->left);
+    position.y = MouseDisplayCoordinate(remote_action.m.y, bounds->top,
+                                        bounds->bottom - bounds->top);
   }
 
   const auto flag = remote_action.m.flag;
@@ -321,22 +381,19 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     return -1;
   }
 
-  if (!remote_action.m.relative) {
-    const int virtual_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    const int virtual_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    const int virtual_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    const int virtual_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    if (virtual_width <= 0 || virtual_height <= 0) {
-      LOG_WARN("Remote mouse skipped: invalid virtual desktop geometry");
-      return -1;
-    }
-    // SetCursorPos cannot carry dwExtraInfo through the privacy mouse hook.
-    ip.mi.dx = NormalizeAbsoluteMouseCoordinate(ip.mi.dx, virtual_left, virtual_width);
-    ip.mi.dy = NormalizeAbsoluteMouseCoordinate(ip.mi.dy, virtual_top, virtual_height);
-    ip.mi.dwFlags |=
-        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+  ScopedWindowsPhysicalCoordinates physical_coordinates;
+  if (!remote_action.m.relative &&
+      !SetAbsoluteMove(ip.mi, position, VirtualDesktopOrigin())) {
+    LOG_WARN("Remote mouse skipped: invalid virtual desktop geometry");
+    return -1;
   }
   ip.mi.dwExtraInfo = kInjectedMouseInputMarker;
+  // Reliable transport can deliver a short tap's two edges together. Only
+  // extend a requested click, never a normal mouse or cleanup release.
+  if (flag == MouseFlag::left_up && remote_action.mouse_click_compatibility &&
+      (pressed_buttons_.load() & 1u)) {
+    std::this_thread::sleep_until(left_down_time_ + std::chrono::milliseconds(32));
+  }
   const UINT sent = SendInputOnUserDesktop(ip);
   if (sent != 1) {
     const DWORD error = GetLastError();
@@ -346,6 +403,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     SetLastError(error);
     return -1;
   }
+  if (flag == MouseFlag::left_down) left_down_time_ = Clock::now();
   if (button >= 0) {
     const unsigned bit = 1u << button;
     if (IsMouseButtonUp(flag)) pressed_buttons_.fetch_and(~bit);
