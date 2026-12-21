@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <utility>
 
 #include "log.h"
@@ -10,12 +11,12 @@
 namespace minirtc {
 namespace {
 constexpr size_t kMaxQueuedBytes = 1024 * 1024;
-constexpr int kKeyframeDeadlineMs = 2000;
+constexpr int kRepairWindowMs = 600;
 constexpr size_t kMaxCacheBytes = 2 * 1024 * 1024;
 constexpr size_t kPacketOverhead = 64;
 // Negotiated in DataChannelConnection::AddVideo. Timestamp at pacer departure,
 // so browser delay estimation does not mistake our pacing for network queuing.
-constexpr uint8_t kAbsSendTimeId = WebVideoFeedback::kAbsSendTimeId;
+constexpr uint8_t kAbsSendTimeId = 3;
 void AddSendTimeExtension(::rtc::Message& packet) {
   if (packet.size() < 12) return;
   auto* p = reinterpret_cast<uint8_t*>(packet.data());
@@ -54,45 +55,15 @@ uint32_t Read32(const uint8_t* p) {
 uint64_t PacketKey(uint32_t ssrc, uint16_t seq) {
   return uint64_t(ssrc) << 16 | seq;
 }
-size_t PayloadOffset(const ::rtc::Message& packet) {
-  const auto* p = reinterpret_cast<const uint8_t*>(packet.data());
-  if (packet.size() < 12) return 0;
-  size_t offset = 12 + (p[0] & 15) * 4;
-  if (p[0] & 16) {
-    if (offset + 4 > packet.size()) return 0;
-    offset += 4 + Read16(p + offset + 2) * 4;
-  }
-  return offset < packet.size() ? offset : 0;
-}
-
-// RFC 4588: preserve the marker, media timestamp and CSRCs. The RTX stream
-// gets a fresh sequence at departure, even for another retry of the same OSN.
-::rtc::message_ptr BuildRtx(const ::rtc::Message& original,
-                            const WebVideoFeedback& feedback) {
-  const auto offset = PayloadOffset(original);
-  if (!offset) return nullptr;
-  auto packet = std::make_shared<::rtc::Message>(original);
-  if ((original.front() & std::byte{0x20}) != std::byte{0}) {
-    const size_t padding = std::to_integer<uint8_t>(original.back());
-    if (!padding || padding >= original.size() - offset) return nullptr;
-    packet->resize(original.size() - padding);
-  }
-  packet->insert(packet->begin() + offset, {original[2], original[3]});
-  auto* p = reinterpret_cast<uint8_t*>(packet->data());
-  p[0] &= ~0x20;
-  p[1] = (p[1] & 0x80) | feedback.rtx_pt;
-  p[8] = feedback.rtx_ssrc >> 24;
-  p[9] = feedback.rtx_ssrc >> 16;
-  p[10] = feedback.rtx_ssrc >> 8;
-  p[11] = feedback.rtx_ssrc;
-  packet->stream = feedback.rtx_ssrc;
-  return packet;
-}
-
 bool IsKeyFrame(const ::rtc::Message& packet) {
   const auto* p = reinterpret_cast<const uint8_t*>(packet.data());
-  size_t offset = PayloadOffset(packet);
-  if (!offset) return false;
+  if (packet.size() < 12) return false;
+  size_t offset = 12 + (p[0] & 15) * 4;
+  if (p[0] & 16) {
+    if (offset + 4 > packet.size()) return false;
+    offset += 4 + Read16(p + offset + 2) * 4;
+  }
+  if (offset >= packet.size()) return false;
   const auto pt = p[1] & 0x7f;
   if (pt == rtp::AV1) {
     // The first RTP packet of a new coded video sequence has N=1 and Z=0.
@@ -147,45 +118,23 @@ void WebMediaHandler::Stop() {
   wake_.notify_all();
   if (worker_.joinable()) worker_.join();
   std::lock_guard lock(mutex_);
-  packets_.clear();
+  priority_packets_.clear();
+  deltas_.clear();
   cache_.clear();
   queued_bytes_ = cache_bytes_ = 0;
 }
 
 void WebMediaHandler::RegisterStream(
-    uint32_t ssrc, std::shared_ptr<::rtc::RtcpSrReporter> reporter,
-    WebVideoFeedback feedback) {
+    uint32_t ssrc, std::shared_ptr<::rtc::RtcpSrReporter> reporter) {
   std::lock_guard lock(mutex_);
-  auto [it, inserted] = streams_.try_emplace(ssrc);
-  auto& stream = it->second;
-  if (!inserted) {
-    // Pending packets and cached repairs use the previous SDP mapping.
-    DiscardStreamPacketsLocked(ssrc);
-    stream.waiting_for_keyframe = stream.request_keyframe = true;
-  }
-  stream.reporter = std::move(reporter);
-  stream.feedback = feedback;
-  // Keep the sequence for the same SSRC even if RTX is temporarily disabled.
-  if (feedback.rtx_ssrc) {
-    auto config = std::make_shared<::rtc::RtpPacketizationConfig>(
-        feedback.rtx_ssrc, stream.reporter ? stream.reporter->rtpConfig->cname : "",
-        feedback.rtx_pt, 90000);
-    if (stream.rtx_sequence_ssrc != feedback.rtx_ssrc) {
-      stream.rtx_sequence_ssrc = feedback.rtx_ssrc;
-      stream.next_rtx_sequence = config->sequenceNumber;
-    }
-    stream.rtx_reporter = std::make_shared<::rtc::RtcpSrReporter>(config);
-  } else {
-    stream.rtx_reporter.reset();
-  }
+  streams_.try_emplace(ssrc).first->second.reporter = std::move(reporter);
 }
 
 int WebMediaHandler::QueueDelayLocked(int64_t now_ms) const {
-  if (packets_.empty()) return 0;
-  // Repairs are prepended, media is appended in arrival order. Only the
-  // repair prefix and the first media packet can contain the oldest packet.
-  int64_t oldest_ms = packets_.front().enqueued_ms;
-  for (const auto& packet : packets_) {
+  if (!queued_bytes_) return 0;
+  // Each media queue is FIFO. Repairs are prepended to the keyframe queue.
+  int64_t oldest_ms = deltas_.empty() ? now_ms : deltas_.front().enqueued_ms;
+  for (const auto& packet : priority_packets_) {
     oldest_ms = std::min(oldest_ms, packet.enqueued_ms);
     if (!packet.repair) break;
   }
@@ -212,7 +161,7 @@ void WebMediaHandler::ObserveSenderReport(const ::rtc::message_ptr& message) {
   reports[Read32(p + 10)] = NowMs();
 }
 
-bool WebMediaHandler::CanEncode(uint32_t ssrc) {
+bool WebMediaHandler::CanEncode(uint32_t ssrc, bool force_keyframe) {
   std::lock_guard lock(mutex_);
   const auto it = streams_.find(ssrc);
   if (stopped_ || it == streams_.end()) return false;
@@ -221,8 +170,21 @@ bool WebMediaHandler::CanEncode(uint32_t ssrc) {
     qos_.Start(now);
     media_started_ = true;
   }
-  it->second.active_ms = now;
-  return QueueDelayLocked(now) < 50;
+  auto& stream = it->second;
+  stream.active_ms = now;
+  // Hold new captures until this stream's keyframe has left the pacer.
+  // A requested refresh may replace queued deltas even on a busy link.
+  if (stream.queued_keyframe_packets ||
+      stream.retry_keyframe_bytes > kMaxQueuedBytes - queued_bytes_)
+    return false;
+  if (force_keyframe || stream.CanRequestKeyframe(now)) return true;
+  return !stream.waiting_for_keyframe && QueueDelayLocked(now) < 50;
+}
+
+void WebMediaHandler::RequestRefresh(uint32_t ssrc) {
+  std::lock_guard lock(mutex_);
+  const auto it = streams_.find(ssrc);
+  if (it != streams_.end()) it->second.RequestRefresh();
 }
 
 bool WebMediaHandler::AdmitAudio(size_t payload_size) {
@@ -236,11 +198,6 @@ bool WebMediaHandler::AdmitAudio(size_t payload_size) {
   return true;
 }
 
-size_t WebMediaHandler::KeyframeBudgetBytes(int bitrate_bps) {
-  return std::min<size_t>(kMaxQueuedBytes,
-                          int64_t(std::max(0, bitrate_bps)) * kKeyframeDeadlineMs / 8000);
-}
-
 void WebMediaHandler::SetFrameDeadline(int deadline_ms) {
   std::lock_guard lock(mutex_);
   frame_deadline_ms_ = std::clamp(deadline_ms, 250, 1000);
@@ -249,13 +206,10 @@ void WebMediaHandler::SetFrameDeadline(int deadline_ms) {
 bool WebMediaHandler::TakeKeyFrameRequest(uint32_t ssrc) {
   std::lock_guard lock(mutex_);
   auto it = streams_.find(ssrc);
-  if (it == streams_.end()) return false;
+  if (stopped_ || it == streams_.end()) return false;
   auto& stream = it->second;
   const auto now = NowMs();
-  if ((!stream.request_keyframe && !stream.waiting_for_keyframe) ||
-      (stream.last_keyframe_request_ms >= 0 &&
-       now - stream.last_keyframe_request_ms < 500))
-    return false;
+  if (!stream.CanRequestKeyframe(now)) return false;
   stream.last_keyframe_request_ms = now;
   stream.request_keyframe = false;
   return true;
@@ -292,7 +246,7 @@ bool WebMediaHandler::OnTelemetry(int64_t lost, int64_t expected, int rtt_ms,
     for (auto& [ssrc, stream] : streams_) {
       if (stream.last_freeze_request_ms < 0 ||
           now - stream.last_freeze_request_ms >= 2000) {
-        stream.request_keyframe = true;
+        stream.RequestRefresh();
         stream.last_freeze_request_ms = now;
       }
     }
@@ -304,12 +258,14 @@ void WebMediaHandler::RecoverLocked(uint32_t ssrc, int64_t now_ms,
                                     bool oversized, bool keyframe) {
   auto& stream = streams_.at(ssrc);
   stream.waiting_for_keyframe = stream.request_keyframe = true;
+  // A late encoder callback can race the capture gate. Losing its delta
+  // requires a new reference but must not cancel the one already in flight.
+  if (oversized && stream.queued_keyframe_packets) return;
   if (oversized) {
     stream.recovery_scale = std::max(0.125, stream.recovery_scale * 0.5);
     stream.last_recovery_ms = now_ms;
   }
   if (oversized && keyframe) {
-    qos_.OnKeyFrameBlocked(now_ms);
     if (stream.last_keyframe_failure_ms < 0 ||
         now_ms - stream.last_keyframe_failure_ms >= 1000) {
       if (++stream.blocked_keyframes >= 2)
@@ -322,12 +278,17 @@ void WebMediaHandler::RecoverLocked(uint32_t ssrc, int64_t now_ms,
 }
 
 void WebMediaHandler::DiscardStreamPacketsLocked(uint32_t ssrc) {
-  for (auto it = packets_.begin(); it != packets_.end();) {
-    if (it->ssrc == ssrc) {
-      queued_bytes_ -= it->message->size() + kPacketOverhead;
-      it = packets_.erase(it);
-    } else
-      ++it;
+  auto& stream = streams_.at(ssrc);
+  stream.queued_keyframe_packets = 0;
+  stream.retry_keyframe_bytes = 0;
+  for (auto* queue : {&priority_packets_, &deltas_}) {
+    auto removed = std::remove_if(queue->begin(), queue->end(),
+                                  [&](const Packet& packet) {
+      if (packet.ssrc != ssrc) return false;
+      queued_bytes_ -= packet.message->size() + kPacketOverhead;
+      return true;
+    });
+    queue->erase(removed, queue->end());
   }
   for (auto it = cache_.begin(); it != cache_.end();) {
     if (it->second.packet.ssrc == ssrc) {
@@ -353,84 +314,85 @@ void WebMediaHandler::outgoing(::rtc::message_vector& messages,
   for (const auto& message : messages) {
     if (message->type == ::rtc::Message::Control || message->size() < 12)
       continue;
-    ssrc = Read32(reinterpret_cast<const uint8_t*>(message->data()) + 8);
-    const auto stream = streams_.find(ssrc);
-    if (stream != streams_.end() && stream->second.feedback.abs_send_time)
-      AddSendTimeExtension(*message);
+    AddSendTimeExtension(*message);
+    const auto* p = reinterpret_cast<const uint8_t*>(message->data());
+    ssrc = Read32(p + 8);
     bytes += message->size() + kPacketOverhead;
     keyframe |= IsKeyFrame(*message);
   }
   auto it = streams_.find(ssrc);
-  const int deadline_ms = keyframe ? kKeyframeDeadlineMs : frame_deadline_ms_;
   bool accept = it != streams_.end() && bytes > 0 &&
                 (!it->second.waiting_for_keyframe || keyframe);
-  if (accept &&
-      (bytes + queued_bytes_ > kMaxQueuedBytes ||
-       (bytes + queued_bytes_) * 8000 / std::max(1, budget_.network_bps) >
-           deadline_ms)) {
+  // Reclaim only this track's obsolete packets before checking capacity.
+  if (accept && keyframe && bytes <= kMaxQueuedBytes) {
+    DiscardStreamPacketsLocked(ssrc);
+    if (bytes > kMaxQueuedBytes - queued_bytes_) {
+      // Another track occupies the space. Defer the retry without scaling
+      // down a picture that fits on its own.
+      auto& stream = it->second;
+      stream.waiting_for_keyframe = stream.request_keyframe = true;
+      stream.retry_keyframe_bytes = bytes;
+      accept = false;
+    }
+  }
+  const bool delta_too_late =
+      !keyframe && (bytes + queued_bytes_) * 8000 /
+                           std::max(1, budget_.network_bps) > frame_deadline_ms_;
+  if (accept && (bytes > kMaxQueuedBytes - queued_bytes_ || delta_too_late)) {
     if (it->second.last_recovery_ms < 0 ||
         now - it->second.last_recovery_ms >= 1000)
-      LOG_DEBUG("Web frame exceeds pacer budget: ssrc={} keyframe={} "
-                "bytes={} queued={} network={} deadline_ms={}",
-                ssrc, keyframe, bytes, queued_bytes_, budget_.network_bps,
-                deadline_ms);
+      LOG_DEBUG("Web frame rejected: ssrc={} keyframe={} bytes={} queued={} "
+                "network={}",
+                ssrc, keyframe, bytes, queued_bytes_, budget_.network_bps);
     RecoverLocked(ssrc, now, true, keyframe);
     accept = false;
   }
   if (accept && keyframe) {
-    DiscardStreamPacketsLocked(ssrc);
     it->second.waiting_for_keyframe = it->second.request_keyframe = false;
     it->second.blocked_keyframes = 0;
     // A complete recovery frame fits again. Keeping a historic pacer penalty
     // would lower FPS and inflate per-frame encoder budgets indefinitely.
     it->second.recovery_scale = 1;
   }
-  for (auto msg = messages.begin(); msg != messages.end();) {
-    if ((*msg)->type == ::rtc::Message::Control) {
-      // Control packets bypass pacing. SR accounting happens at departure in
-      // Run.
-      ++msg;
-      continue;
+  // Large keyframes drain at the negotiated rate, however long that takes.
+  // Only deltas have a capture-to-send deadline. RTCP stays on the fast path.
+  const int64_t deadline = keyframe ? std::numeric_limits<int64_t>::max()
+                                    : now + frame_deadline_ms_;
+  auto& queue = keyframe ? priority_packets_ : deltas_;
+  for (auto& msg : messages) {
+    if (msg->type == ::rtc::Message::Control) continue;
+    if (accept && msg->size() >= 12) {
+      queued_bytes_ += msg->size() + kPacketOverhead;
+      queue.push_back({std::move(msg), send, ssrc, now, deadline});
+      if (keyframe) ++it->second.queued_keyframe_packets;
+    } else {
+      msg.reset();
     }
-    if (accept && (*msg)->size() >= 12) {
-      queued_bytes_ += (*msg)->size() + kPacketOverhead;
-      packets_.push_back({*msg, send, ssrc, now, now + deadline_ms});
-    }
-    msg = messages.erase(msg);
   }
+  messages.erase(std::remove(messages.begin(), messages.end(), nullptr),
+                 messages.end());
   wake_.notify_one();
 }
 
 void WebMediaHandler::RequestRepairLocked(uint32_t ssrc, uint16_t sequence,
                                           int64_t now_ms) {
-  const auto& feedback = streams_.at(ssrc).feedback;
-  if (!feedback.nack) return;
-  ++nack_count_;
   auto it = cache_.find(PacketKey(ssrc, sequence));
   if (it == cache_.end()) return;
   auto& cached = it->second;
-  const size_t cost = cached.packet.message->size() + kPacketOverhead +
-                      (feedback.rtx_ssrc ? 2 : 0);
-  if (cached.repairs >= 2 || now_ms - cached.sent_ms > 600 ||
-      cached.packet.deadline_ms <= now_ms ||
+  const size_t cost = cached.packet.message->size() + kPacketOverhead;
+  if (cached.repairs >= 2 || cached.packet.deadline_ms <= now_ms ||
       (cached.last_repair_ms >= 0 &&
        now_ms - cached.last_repair_ms < std::max(30, budget_.rtt_ms)) ||
       repair_tokens_ < cost || queued_bytes_ + cost > kMaxQueuedBytes)
     return;
-  auto packet = cached.packet;
-  // Never rewrite authenticated headers on a legacy same-index retry.
-  packet.message = feedback.rtx_ssrc
-      ? BuildRtx(*cached.packet.message, feedback)
-      : std::make_shared<::rtc::Message>(*cached.packet.message);
-  if (!packet.message) return;
-  const size_t wire_cost = packet.message->size() + kPacketOverhead;
-  repair_tokens_ -= wire_cost;
+  repair_tokens_ -= cost;
   cached.last_repair_ms = now_ms;
   ++cached.repairs;
+  auto packet = cached.packet;
   packet.repair = true;
   packet.enqueued_ms = now_ms;
-  packets_.push_front(std::move(packet));
-  queued_bytes_ += wire_cost;
+  priority_packets_.push_front(std::move(packet));
+  queued_bytes_ += cost;
   wake_.notify_one();
 }
 
@@ -496,11 +458,11 @@ void WebMediaHandler::HandleRtcpLocked(const uint8_t* data, size_t size,
     } else if (p[1] == 206 && payload_size >= 12) {
       if (count == 1) {
         auto it = streams_.find(Read32(p + 8));
-        if (it != streams_.end()) it->second.request_keyframe = true;
+        if (it != streams_.end()) it->second.RequestRefresh();
       } else if (count == 4) {
         for (size_t i = 12; i + 8 <= payload_size; i += 8) {
           auto it = streams_.find(Read32(p + i));
-          if (it != streams_.end()) it->second.request_keyframe = true;
+          if (it != streams_.end()) it->second.RequestRefresh();
         }
       }
     } else if (p[1] == 205 && count == 1 && payload_size >= 16) {
@@ -538,7 +500,9 @@ void WebMediaHandler::Run() {
     if (stopped_) break;
     const auto now = NowMs();
     const int delay = QueueDelayLocked(now);
-    if (media_started_) budget_ = qos_.Update(now, delay);
+    const bool pacing_keyframe =
+        !priority_packets_.empty() && !priority_packets_.back().repair;
+    if (media_started_) budget_ = qos_.Update(now, delay, pacing_keyframe);
     const double elapsed = std::clamp<int64_t>(now - previous, 0, 50) / 1000.0;
     previous = now;
     const double bytes_per_second = budget_.network_bps / 8.0;
@@ -551,9 +515,7 @@ void WebMediaHandler::Run() {
         std::min(std::max(1500.0, bytes_per_second * 0.04),
                  repair_tokens_ + bytes_per_second * 0.20 * elapsed);
     for (auto it = cache_.begin(); it != cache_.end();) {
-      if (now - it->second.sent_ms > 600 ||
-          it->second.packet.deadline_ms <= now ||
-          cache_bytes_ > kMaxCacheBytes) {
+      if (it->second.packet.deadline_ms <= now || cache_bytes_ > kMaxCacheBytes) {
         cache_bytes_ -= it->second.packet.message->size();
         it = cache_.erase(it);
       } else
@@ -568,34 +530,31 @@ void WebMediaHandler::Run() {
         state.last_keyframe_failure_ms = now;
       }
     }
-    while (!packets_.empty() && !stopped_) {
-      if (packets_.front().deadline_ms <= now) {
-        if (packets_.front().repair) {
-          queued_bytes_ -= packets_.front().message->size() + kPacketOverhead;
-          packets_.pop_front();
+    while ((!priority_packets_.empty() || !deltas_.empty()) && !stopped_) {
+      const bool priority = !priority_packets_.empty();
+      auto& queue = priority ? priority_packets_ : deltas_;
+      const size_t cost = queue.front().message->size() + kPacketOverhead;
+      if (queue.front().deadline_ms <= now) {
+        if (queue.front().repair) {
+          queued_bytes_ -= cost;
+          queue.pop_front();
         } else {
-          RecoverLocked(packets_.front().ssrc, now, true);
+          RecoverLocked(queue.front().ssrc, now, true);
         }
         continue;
       }
-      const size_t cost = packets_.front().message->size() + kPacketOverhead;
       if (tokens_ < cost) break;
-      auto packet = std::move(packets_.front());
-      packets_.pop_front();
+      auto packet = std::move(queue.front());
+      queue.pop_front();
       queued_bytes_ -= cost;
       tokens_ -= cost;
       auto& stream = streams_.at(packet.ssrc);
-      const bool rtx = packet.repair && stream.feedback.rtx_ssrc;
-      if ((!packet.repair || rtx) && stream.feedback.abs_send_time)
+      if (priority && !packet.repair) --stream.queued_keyframe_packets;
+      if (!packet.repair) {
         StampSendTime(*packet.message);
-      auto* p = reinterpret_cast<uint8_t*>(packet.message->data());
-      if (rtx) {
-        const uint16_t sequence = stream.next_rtx_sequence++;
-        p[2] = sequence >> 8;
-        p[3] = sequence & 0xff;
-      } else if (!packet.repair) {
+        auto* p = reinterpret_cast<uint8_t*>(packet.message->data());
         // Discarded unsent frames must not create RTP gaps and artificial loss
-        // feedback. Only original packets advance the media sequence.
+        // feedback. Repairs retain the sequence assigned at their first send.
         if (!stream.sequence_started) {
           stream.next_sequence = Read16(p + 2);
           stream.sequence_started = true;
@@ -603,21 +562,20 @@ void WebMediaHandler::Run() {
         const uint16_t sequence = stream.next_sequence++;
         p[2] = sequence >> 8;
         p[3] = sequence & 0xff;
-        if (stream.feedback.nack) {
-          const uint64_t key = PacketKey(packet.ssrc, sequence);
-          auto& cached = cache_[key];
-          if (cached.packet.message) cache_bytes_ -= cached.packet.message->size();
-          cached = {packet, now};
-          cache_bytes_ += packet.message->size();
-        }
+        auto& cached = cache_[PacketKey(packet.ssrc, sequence)];
+        if (cached.packet.message) cache_bytes_ -= cached.packet.message->size();
+        cached = {packet};
+        // Even keyframe repairs expire relative to actual departure.
+        cached.packet.deadline_ms =
+            std::min(packet.deadline_ms, now + kRepairWindowMs);
+        cache_bytes_ += packet.message->size();
       }
-      auto reporter = packet.repair ? (rtx ? stream.rtx_reporter : nullptr)
-                                    : stream.reporter;
+      auto reporter = stream.reporter;
       lock.unlock();
       bool failed = false;
       try {
         packet.send(packet.message);
-        if (reporter) {
+        if (!packet.repair && reporter) {
           ::rtc::message_vector sent{packet.message};
           reporter->outgoing(sent, [this, &packet](::rtc::message_ptr report) {
             ObserveSenderReport(report);
@@ -628,31 +586,17 @@ void WebMediaHandler::Run() {
         failed = true;
       }
       lock.lock();
-      if (!failed) {
-        qos_.OnPacketSent(cost);
-        if (rtx) {
-          ++rtx_count_;
-          rtx_bytes_ += cost;
-        } else if (packet.repair) {
-          ++legacy_repairs_;
-        } else {
-          ++media_count_;
-        }
-      } else {
-        RecoverLocked(packet.ssrc, now, false);
-      }
+      if (!failed) qos_.OnPacketSent(cost);
+      if (failed) RecoverLocked(packet.ssrc, now, false);
     }
     if (now - last_log >= 5000 && !streams_.empty()) {
       LOG_DEBUG(
           "Web QoS: network={} video={} fps={} queue_ms={} loss={} rtt={} "
           "receiver={} "
-          "feedback_age={} media_packets={} nack_pps={:.2f} rtx_packets={} "
-          "rtx_bps={} legacy_repairs={}",
+          "feedback_age={}",
           budget_.network_bps, budget_.video_bps, budget_.max_fps, delay,
           budget_.loss_ratio, budget_.rtt_ms, budget_.receiver_bps,
-          budget_.feedback_age_ms, media_count_, nack_count_ * 1000.0 / (now - last_log),
-          rtx_count_, rtx_bytes_ * 8000 / (now - last_log), legacy_repairs_);
-      media_count_ = nack_count_ = rtx_count_ = rtx_bytes_ = legacy_repairs_ = 0;
+          budget_.feedback_age_ms);
       last_log = now;
     }
   }

@@ -102,7 +102,6 @@ class MediaCodecConfig {
 
   bool desktop_realtime_rate_control = true;
   bool audio_fec_enabled = false;
-  ScalabilityMode scalability_mode = ScalabilityMode::kL1T1;
   Av1EncoderLevel av1_level;
   int init_width;
   int init_height;
@@ -174,10 +173,6 @@ class MediaCodec {
 
   virtual int SetTargetBitrate(int bitrate) { return 0; }
 
-  // Applied on the encode queue before the next temporal unit. Single
-  // spatial layer encoders already satisfy either limit.
-  virtual void SetSpatialLayerLimit(int) {}
-
   // Keep encoder rate control aligned with admission when a transport adapts
   // FPS. Unsupported encoders retain their configured rate.
   virtual int SetTargetFrameRate(int frame_rate) { return -1; }
@@ -197,10 +192,9 @@ class MediaCodec {
   virtual bool PrefersAdmissionFrameRate() const { return false; }
   virtual int SetInputFrameRate(int frame_rate) { return -1; }
 
-  // Optional cadence for desktop deltas when a codec can constrain bursts.
-  // Queried on the transport thread concurrently with Encode(). Zero leaves
-  // the resolution adapter's normal estimate in control.
-  virtual int DesktopDeltaFrameRate(int media_bps) const { return 0; }
+  // Queried on the encode queue. Opt in only if a detail repeat can be
+  // skipped without consuming a refresh request or restarting the encoder.
+  virtual bool SupportsDetailRepeat() const { return false; }
 
   virtual bool SupportsDynamicEncodingSpeedPriority() const { return false; }
 
@@ -251,6 +245,10 @@ class MediaCodec {
   virtual std::string GetEncoderName() const { return ""; }
 
   virtual std::string GetDecoderName() const { return ""; }
+
+  // The Windows capture selector must retire a stalled worker, including
+  // a Media Foundation fallback behind another encoder.
+  virtual bool WorkerStalled() const { return false; }
 
   // May be queried by the statistics thread while encoding.
   virtual bool HasPersistentHevcTimeout() const { return false; }

@@ -40,9 +40,7 @@ MiniRTC 是轻量级跨平台实时音视频传输引擎，支持相机视频、
 
 SVT-AV1 软件编码在「平衡」模式下，目标超过 60 FPS 时使用 M10，目标不超过 60 FPS 时使用 M8。「帧率优先」使用 M10，「画质优先」使用 M8。M10 以部分压缩效率换取编码速度，实际帧率取决于画面内容与 CPU 性能。
 
-硬件路径要求 `hardware_acceleration=true`，并受构建配置和设备能力影响。iOS 不构建 OpenH264，真机 H.264 依赖 VideoToolbox；模拟器解码路径可使用 VideoToolbox 软件实现，但不代表所有模拟器配置都已验证。Apple 设备支持时使用 VideoToolbox 硬解 AV1。NVENC 编码使用 [Video Codec SDK 13.0.19 接口](https://github.com/FFmpeg/nv-codec-headers/blob/n13.0.19.0/README)，Windows 和 Linux 需要支持 API 13.0 的 NVIDIA 驱动（570 或更高版本）。NVDEC 解码能力单独检测。
-
-原生连接的[可伸缩视频编码（SVC）](docs/INTEGRATION.md#video-layers)是实验性功能，默认关闭。调用 `MiniRtcSetExperimentalSvc(peer, true)` 后，OpenH264、SVT-AV1 和支持分层的硬件编码器可发送两个时域层。双方都开启 SVC 且发送端构建时启用 `MINIRTC_ENABLE_AOM` 后，还可协商 AV1 双空间层编码，接收端使用 dav1d 解码。
+硬件路径要求 `hardware_acceleration=true`，并受构建配置和设备能力影响。iOS 不构建 OpenH264，真机 H.264 依赖 VideoToolbox；模拟器解码路径可使用 VideoToolbox 软件实现，但不代表所有模拟器配置都已验证。Apple 设备支持时使用 VideoToolbox 硬解 AV1。NVENC 编码使用 Video Codec SDK 12.0 接口，需要与之兼容的 NVIDIA 驱动。可选 libaom 后端不替代默认 AV1 工厂。
 
 原生输出随后端使用 CPU NV12、CUDA NV12、Apple `CVPixelBuffer` 或 Android MediaCodec 缓冲区，不代表每条路径都零拷贝。详见 [编码工厂](src/media/video/encode/video_encoder_factory.cpp)、[解码工厂](src/media/video/decode/video_decoder_factory.cpp) 和 [帧生命周期](docs/INTEGRATION.md#frames)。
 
@@ -52,9 +50,11 @@ Windows x64 构建可通过 `xmake f --AMD_AMF_SDK_DIR=<AMF SDK 仓库路径>` �
 
 ### Windows Media Foundation 编码缓冲
 
-Intel Quick Sync 编码 H.264 和 H.265 桌面画面时，由驱动决定缓冲大小。如果驱动用 `S_FALSE` 拒绝运行中调整码率，MiniRTC 会合并调节请求，在两帧之间应用新码率，再以关键帧恢复输出。
+Intel Quick Sync 使用 HEVC 共享桌面时，每个编码器在采集显卡上创建独立的 D3D11 设备，只在复制到编码输入表面时打开共享 NV12 纹理，避免编码器重启导致采集池的互斥锁失效。MiniRTC 会在 Quick Sync 复用样本前清除其 QP 属性。HEVC 自适应只使用整帧平均 QP。
 
-在「画质优先」模式下，当可用码率不足以支撑所选分辨率和帧率时，Quick Sync 会降低编码帧率，为每帧保留更多细节。H.265 的目标码率升至启动码率的三倍或降至三分之一时，编码器会在后台准备新的 H.265 流以更新关键帧预算。准备期间，原有流继续出帧，带宽下降时会拉大发帧间隔。带宽和采集帧率恢复后，编码帧率会随之提高，最高可回到设定的采集帧率。在「平衡」模式下，Quick Sync H.265 在码率受限时保留更高的帧率。原生 H.265 连接同时选择「高」画质时，会为桌面文字保留更多像素，并在发送队列有余量时允许较大的恢复关键帧。
+Quick Sync 的 H.264 缓冲大小由驱动决定。对于 HEVC，MiniRTC 可以在极低码率下为关键帧预留更多缓冲，在高码率下限制启动时的突发流量。若启动失败，则使用驱动默认值重试。驱动返回 `S_FALSE` 拒绝在线调整码率时，MiniRTC 会合并请求，并根据重新发送关键帧的开销决定何时重启编码。
+
+「画质优先」模式在带宽不足时降低编码帧率以保留细节。「平衡」模式优先维持较高帧率，通常会等待 500 毫秒，确认码率变化引起的帧率限制持续生效。在这两种模式下，目标码率升至启动码率的三倍以上或降至一半以下时，编码器可在后台准备新的 HEVC 流。准备期间，MiniRTC 可拉大发帧间隔或短暂推迟开销较大的关键帧。原生 HEVC 连接选择「高」画质时，会为桌面文字保留更多像素。
 
 其他 Media Foundation 桌面编码器可在进程启动前通过以下变量设置 `CODECAPI_AVEncCommonBufferSize`。缓冲大小与平均码率、发送准入分别控制。
 

@@ -39,12 +39,13 @@ class IceTransport {
   enum TraversalType { TP2P = 0, TRelay = 1, TUnknown = 2 };
 
  public:
+  using StatusCallback = std::function<void(std::string, const std::string&, MiniRtcIceFailure)>;
   IceTransport(
       std::shared_ptr<SystemClock> clock, bool offer_peer,
       std::string& transmission_id, std::string& user_id,
       std::string& remote_user_id,
       std::shared_ptr<SignalSender> ice_ws_transmission,
-      std::function<void(std::string, const std::string&)> on_ice_status_change,
+      StatusCallback on_ice_status_change,
       void* user_data);
   ~IceTransport();
 
@@ -62,8 +63,7 @@ class IceTransport {
                            std::vector<int>& audio_payload_types,
                            StartingBitrates starting_bitrates = {},
                            bool disable_receiver_padding_probing = false,
-                           bool desktop_realtime_rate_control = true,
-                           bool experimental_svc = false);
+                           bool desktop_realtime_rate_control = true);
 
   void SetDirectPolicy(const DirectIcePolicy& policy,
                        std::function<void(MiniRtcDirectError)> error) {
@@ -110,9 +110,6 @@ class IceTransport {
 
   int RequestAllVideoKeyFrames();
   int UpdateVideoBitrateLimit(int max_bitrate_bps);
-  int VideoSourceFrameRateLimit();
-  int SetVideoLayerLimit(const char* stream_id, int max_spatial_id,
-                         int max_temporal_id);
   int SetVideoSendPaused(bool paused);
   int SetAudioSendPaused(bool paused);
   int UpdateVideoResolution(int width, int height);
@@ -152,7 +149,6 @@ class IceTransport {
   std::vector<rtp::PAYLOAD_TYPE> GetNegotiatedCapabilities();
 
  private:
-  void SetLocalAv1SvcCapabilities();
   int AppendLocalCapabilitiesToOffer();
   int AppendLocalCapabilitiesToAnswer();
   void AppendLocalSenderSsrcAttributes(bool include_video_rtx,
@@ -182,7 +178,7 @@ class IceTransport {
 
  private:
   void OnIceStateChange(NiceAgent* agent, guint stream_id, guint component_id,
-                        NiceComponentState state, gpointer user_ptr);
+                        NiceComponentState state, MiniRtcIceFailure failure);
 
   void OnNewLocalCandidate(NiceAgent* agent, NiceCandidate* candidate);
   void SendLocalCandidateLocked(const std::string& sdp);
@@ -204,6 +200,8 @@ class IceTransport {
   bool ParseRtcpPacket(const uint8_t* buffer, size_t size,
                        RtcpPacketInfo* rtcp_packet_info);
   bool HandleExtendedReport(const RtcpCommonHeader& block);
+  std::atomic<int64_t> last_media_us_{0};
+  std::atomic<double> last_rtt_ms_{-1};
   ReceiverRtt receiver_rtt_;
   uint32_t receiver_rtt_ssrc_ = 0;
 
@@ -218,7 +216,7 @@ class IceTransport {
                             RtcpPacketInfo* rtcp_packet_info);
 
   bool HandleCongestionControlFeedback(const RtcpCommonHeader& rtcp_block,
-                                       webrtc::Timestamp receive_time);
+                                       RtcpPacketInfo* rtcp_packet_info);
 
   bool HandleNack(const RtcpCommonHeader& rtcp_block,
                   RtcpPacketInfo* rtcp_packet_info);
@@ -228,9 +226,6 @@ class IceTransport {
 
  private:
   bool hardware_acceleration_ = false;
-  bool experimental_svc_ = false;
-  bool send_av1_svc_ = false;
-  bool receive_av1_svc_ = false;
   StartingBitrates starting_bitrates_;
   bool disable_receiver_padding_probing_ = false;
   bool desktop_realtime_rate_control_ = true;
@@ -313,7 +308,7 @@ class IceTransport {
   OnReceiveAudio on_receive_audio_ = nullptr;
   OnReceiveData on_receive_data_ = nullptr;
 
-  std::function<void(std::string, const std::string&)> on_ice_status_change_ =
+  StatusCallback on_ice_status_change_ =
       nullptr;
 
   std::function<void(const char*, const size_t, MiniRtcTraversalMode,

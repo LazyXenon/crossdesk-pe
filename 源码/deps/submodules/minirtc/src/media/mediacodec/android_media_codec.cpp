@@ -14,8 +14,6 @@
 #include <map>
 
 #include "android_codec_support.h"
-#include "av1_temporal_unit.h"
-#include "encoder_temporal_layers.h"
 
 namespace minirtc {
 namespace {
@@ -71,9 +69,9 @@ struct AndroidCodecState {
   std::mutex mutex;
   AMediaCodec* codec = nullptr;
   bool started = false, failed = false;
+  // A keyframe already in flight cannot satisfy a later sync request.
+  int64_t keyframe_after_pts = 0;
   bool encoder = false, surface_output = false;
-  EncoderTemporalLayers temporal_layers;
-  Av1Sequence av1_sequence;
   bool surface_rejected = false;
   VideoCodecType type = VideoCodecType::H264;
   std::string name;
@@ -298,21 +296,13 @@ std::function<void()> DrainOne(const std::shared_ptr<AndroidCodecState>& state,
         return {};
       }
     }
+    if (key && info.presentationTimeUs > s.keyframe_after_pts) s.keyframe_after_pts = -1;
     EncodedFrame frame(bytes.data(), bytes.size(), s.width, s.height);
     frame.SetCapturedTimestamp(metadata.captured);
     frame.SetEncodedTimestamp(clock->CurrentTimeUs());
     frame.SetEncodedWidth(s.width);
     frame.SetEncodedHeight(s.height);
     frame.SetFrameType(key ? kVideoFrameKey : kVideoFrameDelta);
-    bool av1_disposable = false;
-    if (s.type == VideoCodecType::AV1) {
-      Av1TemporalUnit unit;
-      if (ReadAv1TemporalUnit(bytes.data(), bytes.size(), s.av1_sequence, unit))
-        av1_disposable = unit.disposable;
-      else
-        s.av1_sequence = {};  // Unknown packaging. Preserve all frames.
-    }
-    s.temporal_layers.Annotate(frame, av1_disposable);
     return [metadata = std::move(metadata), frame = std::move(frame)] {
       if (metadata.encoded) metadata.encoded(frame);
     };
@@ -446,17 +436,10 @@ bool AndroidMediaCodec::Configure(int w, int h) {
   auto try_output = [&](bool surface) {
     for (const auto& info : codecs) {
       if (!encoder_ && !surface && !info.color) continue;
-      const bool layers = encoder_ &&
-                          config_.scalability_mode == ScalabilityMode::kL1T2;
-      const auto configure = [&](bool cbr) {
-        // An optional layering request must not cost a working CBR session.
-        return (layers && ConfigureCandidate(info, w, h, cbr, surface, true)) ||
-               ConfigureCandidate(info, w, h, cbr, surface, false);
-      };
-      if (encoder_ && config_.UseDesktopRealtimeRateControl() && configure(true))
-        return true;
+      if (encoder_ && config_.UseDesktopRealtimeRateControl() &&
+          ConfigureCandidate(info, w, h, true, false)) return true;
       // A vendor codec can reject CBR for a particular profile or size.
-      if (configure(false)) return true;
+      if (ConfigureCandidate(info, w, h, false, surface)) return true;
     }
     return false;
   };
@@ -469,8 +452,7 @@ bool AndroidMediaCodec::Configure(int w, int h) {
 }
 
 bool AndroidMediaCodec::ConfigureCandidate(const AndroidCodecInfo& info, int w, int h,
-                                           bool request_cbr, bool surface_output,
-                                           bool request_layers) {
+                                           bool request_cbr, bool surface_output) {
   auto s = std::make_shared<AndroidCodecState>();
   s->encoder = encoder_;
   s->surface_output = surface_output;
@@ -504,10 +486,6 @@ bool AndroidMediaCodec::ConfigureCandidate(const AndroidCodecInfo& info, int w, 
         std::max(1, config_.key_frame_interval /
                         std::max(1, config_.max_frame_rate)));
     AMediaFormat_setInt32(f.get(), "max-bframes", 0);
-    if (request_layers) {
-      AMediaFormat_setString(f.get(), "ts-schema", "android.generic.2");
-      s->temporal_layers.Reset(type_, config_.scalability_mode);
-    }
     if (type_ == VideoCodecType::H264) {
       AMediaFormat_setInt32(f.get(), "profile", 1);  // Baseline, no B frames.
       AMediaFormat_setInt32(f.get(), "level", info.avc_level);
@@ -618,7 +596,13 @@ AndroidMediaCodec::Result AndroidMediaCodec::Encode(
   }
   bool success = false;
   {
-    std::lock_guard<std::mutex> codec_lock(state_->mutex);
+    std::unique_lock<std::mutex> codec_lock(state_->mutex, std::defer_lock);
+    if (frame.IsDetailRepeat()) {
+      if (!codec_lock.try_lock() || state_->failed || state_->keyframe_after_pts >= 0 ||
+          !state_->pending.empty()) return Result::Ok;
+    } else {
+      codec_lock.lock();
+    }
     auto& s = *state_;
     const size_t size = size_t(width_) * height_ * 3 / 2;
     if (!frame.Buffer() || frame.Size() < size) return Result::InvalidInput;
@@ -659,6 +643,9 @@ AndroidMediaCodec::Result AndroidMediaCodec::Encode(
         }
       }
     }
+    // A failed queue operation can leave an acquired buffer unusable.
+    // Let the next live capture handle fallback, never retry the repeat.
+    if (!success && frame.IsDetailRepeat()) s.failed = true;
   }
   if (success) {
     ++input_sequence_;
@@ -746,8 +733,9 @@ int AndroidMediaCodec::ForceIdr() {
   std::lock_guard<std::mutex> codec_lock(state_->mutex);
   auto f = NewFormat();
   AMediaFormat_setInt32(f.get(), "request-sync", 0);
-  return AMediaCodec_setParameters(state_->codec, f.get()) == AMEDIA_OK ? 0
-                                                                        : -1;
+  if (AMediaCodec_setParameters(state_->codec, f.get()) != AMEDIA_OK) return -1;
+  state_->keyframe_after_pts = next_pts_;
+  return 0;
 }
 int AndroidMediaCodec::SetTargetBitrate(int bitrate) {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -771,9 +759,6 @@ std::string AndroidMediaCodec::GetName() const {
   std::lock_guard<std::mutex> lock(mutex_);
   // Vendor component names remain in the configuration/output logs.
   if (type_ == VideoCodecType::H265) return "MediaCodec (H.265)";
-  if (state_ && state_->temporal_layers.Active())
-    return type_ == VideoCodecType::AV1 ? "MediaCodec (AV1 L1T2)"
-                                        : "MediaCodec (H.264 L1T2)";
   return type_ == VideoCodecType::AV1 ? "MediaCodec (AV1)"
                                     : "MediaCodec (H.264)";
 }

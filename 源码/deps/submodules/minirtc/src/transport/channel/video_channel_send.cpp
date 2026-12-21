@@ -1,8 +1,9 @@
 #include "video_channel_send.h"
 
+#include <algorithm>
+
 #include "common.h"
 #include "log.h"
-#include "rtp_packetizer_h265.h"
 #include "rtc_base/network/sent_packet.h"
 #include "video_recovery_timing.h"
 
@@ -20,7 +21,7 @@ struct VideoChannelSend::FecSendState {
   std::shared_ptr<SystemClock> clock;
   std::string channel;
   uint32_t rtx_ssrc = 0;
-  bool timer_pending = false;  // Pacer queue only.
+  int64_t flush_due_ms = -1;  // Pacer queue only.
   std::atomic<bool> active{true};
 };
 
@@ -43,20 +44,25 @@ void VideoChannelSend::EnqueueRepairs(const std::shared_ptr<FecSendState>& state
 }
 
 void VideoChannelSend::ScheduleFecFlush(const std::shared_ptr<FecSendState>& state) {
-  if (state->timer_pending || !state->active.load()) return;
+  if (!state->active.load()) return;
   const int64_t since = state->sender.PendingSinceMs();
   auto pacer = state->pacer.lock();
   if (since < 0 || !pacer) return;
-  state->timer_pending = true;
-  const int delay = int(std::max<int64_t>(1, since + 20 - state->clock->CurrentTimeMs()));
+  // A keyframe can supersede a longer delta span. Honor the earlier timer.
+  const int64_t due = since + state->sender.BlockWindowMs();
+  if (state->flush_due_ms >= 0 && state->flush_due_ms <= due) return;
+  const int64_t previous_due = state->flush_due_ms;
+  state->flush_due_ms = due;
+  const int delay = int(std::max<int64_t>(
+      1, due - state->clock->CurrentTimeMs()));
   // The task owns only FEC state, never the channel. Destroy cancels via active.
-  if (!pacer->PostFecTask([state] {
-        state->timer_pending = false;
-        if (!state->active.load()) return;
+  if (!pacer->PostFecTask([state, due] {
+        if (!state->active.load() || state->flush_due_ms != due) return;
+        state->flush_due_ms = -1;
         EnqueueRepairs(state, state->sender.FlushExpired(
                                  state->rtx_ssrc, state->clock->CurrentTimeMs()));
         ScheduleFecFlush(state);
-      }, delay)) state->timer_pending = false;
+      }, delay)) state->flush_due_ms = previous_due;
 }
 
 void VideoChannelSend::SetFecProtection(const FecProtectionConfig& config) {
@@ -115,7 +121,8 @@ void VideoChannelSend::Initialize(rtp::PAYLOAD_TYPE payload_type,
 
 void VideoChannelSend::Initialize(rtp::PAYLOAD_TYPE payload_type,
                                   std::shared_ptr<PacedSender> packet_sender,
-                                  rtp::PAYLOAD_TYPE rtx_pt, bool hevc_aggregation) {
+                                  rtp::PAYLOAD_TYPE rtx_pt,
+                                  bool hevc_aggregation) {
   rtx_pt_ = rtx_pt;
   const bool rtx_enabled = rtx_pt != rtp::UNDEFINED;
   paced_sender_ = packet_sender;
@@ -129,9 +136,7 @@ void VideoChannelSend::Initialize(rtp::PAYLOAD_TYPE payload_type,
       ssrc_, rtx_enabled ? rtx_ssrc_ : ssrc_, [state = fec_state_] {
         if (state->active.load()) state->sender.ResetForKeyframe();
       });
-  rtp_packetizer_ = RtpPacketizer::Create(payload_type, ssrc_);
-  if (payload_type == rtp::H265 && hevc_aggregation)
-    static_cast<RtpPacketizerH265*>(rtp_packetizer_.get())->EnableAggregation();
+  rtp_packetizer_ = RtpPacketizer::Create(payload_type, ssrc_, hevc_aggregation);
   if (fec_enabled_ && rtx_enabled) rtp_packetizer_->SetMaxPayloadSize(1100);
   padding_packetizer_ = RtpPacketizer::Create(
       payload_type, rtx_enabled ? rtx_ssrc_ : ssrc_);
@@ -168,7 +173,8 @@ void VideoChannelSend::OnSentRtpPacket(
       packet->packet_type() == webrtc::RtpPacketMediaType::kVideo) {
     auto repairs =
         fec_state_->sender.AddPacket(packet->Buffer().data(), packet->Size(),
-                              rtx_ssrc_, clock_->CurrentTimeMs(), packet->is_key_frame());
+                                     rtx_ssrc_, clock_->CurrentTimeMs(),
+                                     packet->is_key_frame(), packet->frame_packet_count());
     const int64_t now_ms = clock_->CurrentTimeMs();
     if (now_ms - last_fec_stats_ms_ >= 5000) {
       const auto& stats = fec_state_->sender.Stats();
@@ -416,6 +422,10 @@ void VideoChannelSend::Destroy() {
 int VideoChannelSend::SendVideo(const EncodedFrame& encoded_frame,
                                 uint32_t* timestamp) {
   if (!rtp_packetizer_ || !paced_sender_) return -1;
+  // Bound packetization work before accounting for smaller FEC payloads
+  // and codec headers. Check the exact number of packets below.
+  if (encoded_frame.Size() > rtp::kMaxVideoPacketsPerFrame * MAX_NALU_LEN)
+    return kFrameTooLarge;
   const bool is_key_frame =
       encoded_frame.FrameType() == VideoFrameType::kVideoFrameKey;
   rtp_packetizer_->SetIsKeyFrame(is_key_frame);
@@ -426,11 +436,14 @@ int VideoChannelSend::SendVideo(const EncodedFrame& encoded_frame,
       rtp_packetizer_->Build((uint8_t*)encoded_frame.Buffer(),
                              (uint32_t)encoded_frame.Size(), rtp_timestamp,
                              true);
+  if (rtp_packets.size() > rtp::kMaxVideoPacketsPerFrame) return kFrameTooLarge;
+  const auto packet_count = static_cast<uint16_t>(rtp_packets.size());
   for (size_t index = 0; index < rtp_packets.size(); ++index) {
     auto* packet_to_send =
         static_cast<webrtc::RtpPacketToSend*>(rtp_packets[index].get());
     packet_to_send->set_is_key_frame(is_key_frame);
     packet_to_send->set_first_packet_of_frame(index == 0);
+    packet_to_send->set_frame_packet_count(packet_count);
   }
 
 #ifdef SAVE_RTP_SENT_STREAM

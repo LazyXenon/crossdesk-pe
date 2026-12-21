@@ -73,10 +73,7 @@ class LossBasedBweV2 {
   void SetAcknowledgedBitrate(DataRate acknowledged_bitrate);
   void SetMinMaxBitrate(DataRate min_bitrate, DataRate max_bitrate);
   void UpdateBandwidthEstimate(const std::vector<PacketResult>& packet_results,
-                               DataRate delay_based_estimate, bool in_alr,
-                               bool uncongested = false);
-  void OnCleanAlrFeedback(std::optional<DataRate> validated_probe);
-  bool CanRecheckLossLimit() const;
+                               DataRate delay_based_estimate, bool in_alr);
 
  private:
   struct ChannelParameters {
@@ -134,15 +131,11 @@ class LossBasedBweV2 {
   };
 
   struct Observation {
-    int low_delay_reports = 0;
-    int reports = 0;
     bool IsInitialized() const { return id != -1; }
 
     int num_packets = 0;
     int num_lost_packets = 0;
     int num_received_packets = 0;
-    int adjacent_losses = 0;
-    bool uncongested = false;
     DataRate sending_rate = DataRate::MinusInfinity();
     DataSize size = DataSize::Zero();
     DataSize lost_size = DataSize::Zero();
@@ -150,9 +143,6 @@ class LossBasedBweV2 {
   };
 
   struct PartialObservation {
-    int low_delay_reports = 0;
-    int reports = 0;
-    bool uncongested = true;
     int num_packets = 0;
     std::unordered_map<int64_t, DataSize> lost_packets;
     DataSize size = DataSize::Zero();
@@ -171,7 +161,6 @@ class LossBasedBweV2 {
 
   // Returns `0.0` if not enough loss statistics have been received.
   void UpdateAverageReportedLossRatio();
-  double EstimateRandomLossAllowance() const;
   double CalculateAverageReportedPacketLossRatio() const;
   // Calculates the average loss ratio over the last `observation_window_size`
   // observations but skips the observation with min and max loss ratio in order
@@ -196,9 +185,7 @@ class LossBasedBweV2 {
   void NewtonsMethodUpdate(ChannelParameters& channel_parameters) const;
 
   // Returns false if no observation was created.
-  void CorrectPreviousLoss(int64_t sequence);
-  bool PushBackObservation(const std::vector<PacketResult>& packet_results,
-                           bool uncongested);
+  bool PushBackObservation(const std::vector<PacketResult>& packet_results);
   bool IsEstimateIncreasingWhenLossLimited(DataRate old_estimate,
                                            DataRate new_estimate);
   bool IsInLossLimitedState() const;
@@ -211,7 +198,6 @@ class LossBasedBweV2 {
   int num_observations_ = 0;
   std::vector<Observation> observations_;
   PartialObservation partial_observation_;
-  std::unordered_map<int64_t, DataSize> previous_losses_;
   Timestamp last_send_time_most_recent_observation_ = Timestamp::PlusInfinity();
   Timestamp last_time_estimate_reduced_ = Timestamp::MinusInfinity();
   std::optional<DataRate> cached_instant_upper_bound_;
@@ -227,7 +213,6 @@ class LossBasedBweV2 {
   HoldInfo last_hold_info_ = HoldInfo();
   PaddingInfo last_padding_info_ = PaddingInfo();
   double average_reported_loss_ratio_ = 0.0;
-  double random_loss_allowance_ = 0.0;
 };
 
 }  // namespace webrtc

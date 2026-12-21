@@ -15,9 +15,8 @@ namespace minirtc {
 
 class RtpPacketizerH265 final : public RtpPacketizer {
  public:
-  explicit RtpPacketizerH265(uint32_t ssrc) : ssrc_(ssrc) {}
-  // Set at stream creation only after both peers negotiated AP support.
-  void EnableAggregation() { aggregate_ = true; }
+  explicit RtpPacketizerH265(uint32_t ssrc, bool aggregate = false)
+      : ssrc_(ssrc), aggregate_(aggregate) {}
 
   std::vector<std::unique_ptr<RtpPacket>> Build(uint8_t* frame, uint32_t size,
                                                 uint32_t timestamp,
@@ -33,8 +32,9 @@ class RtpPacketizerH265 final : public RtpPacketizer {
                     size_t prefix_size, const uint8_t* data, size_t size);
   std::mutex mutex_;
   uint32_t ssrc_;
+  const bool aggregate_;
+  std::vector<uint8_t> aggregation_buffer_;
   uint16_t sequence_ = 0;
-  bool aggregate_ = false;
 };
 
 }  // namespace minirtc

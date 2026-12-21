@@ -61,7 +61,6 @@ int SvtAv1Encoder::Init(const MediaCodecConfig& config) {
   target_bitrate_ =
       ClampEncoderTargetBitrate(config.average_bitrate, max_bitrate_);
   max_fps_ = config.max_frame_rate;
-  temporal_layers_ = config.scalability_mode != ScalabilityMode::kL1T1;
   level_ = config.av1_level;
   key_frame_interval_ = config.key_frame_interval;
   max_payload_size_ = config.max_payload_size;
@@ -200,6 +199,9 @@ int SvtAv1Encoder::Encode(
       frame_size > std::numeric_limits<uint32_t>::max()) {
     return -1;
   }
+  // Leave reconfiguration, IDRs and pending rate changes to live inputs.
+  const bool resize = !svt_av1_encoder_ || width != frame_width_ || height != frame_height_;
+  if (raw_frame.IsDetailRepeat() && resize) return 0;
   const size_t pixels = static_cast<size_t>(width) * height;
   const size_t chroma_bytes = frame_size - pixels;
   if (chroma_planes_capacity_ < chroma_bytes) {
@@ -209,14 +211,17 @@ int SvtAv1Encoder::Encode(
     chroma_planes_capacity_ = chroma_bytes;
   }
 
-  if (!svt_av1_encoder_ || width != frame_width_ || height != frame_height_) {
-    if (raw_frame.IsDetailRepeat()) return 0;
+  if (resize) {
     const auto size = PrepareEncodeResolution(width, height);
     if (size.first != int(width) || size.second != int(height)) return -1;
     if (ResetEncodeResolution(width, height) != 0) {
       return -1;
     }
   }
+
+  bool key_frame = force_idr_ ||
+                   (key_frame_interval_ > 0 && seq_ % key_frame_interval_ == 0);
+  if (raw_frame.IsDetailRepeat() && key_frame) return 0;
 
 #ifdef SAVE_RECEIVED_NV12_STREAM
   fwrite(raw_frame.Buffer(), 1, raw_frame.Size(), file_nv12_);
@@ -239,19 +244,13 @@ int SvtAv1Encoder::Encode(
   input.p_buffer = reinterpret_cast<uint8_t*>(&picture);
   input.n_filled_len = static_cast<uint32_t>(frame_size);
   input.pts = raw_frame.CapturedTimestamp();
-  bool key_frame = force_idr_ ||
-                   (key_frame_interval_ > 0 && seq_ % key_frame_interval_ == 0);
-
-  if (key_frame && raw_frame.IsDetailRepeat()) return 0;
-
   // SVT 3.0.2 copies RATE_CHANGE_EVENT during send_picture and applies it
   // only on a key frame. Coalesce requests between key frames.
   SvtAv1RateInfo rate_info{};
   EbPrivDataNode rate_event{RATE_CHANGE_EVENT, &rate_info, sizeof(rate_info),
                             nullptr};
-  if (target_bitrate_ != applied_bitrate_ &&
-      (key_frame || (!raw_frame.IsDetailRepeat() &&
-                     NeedsRateKeyFrame(clock_->CurrentTimeMs())))) {
+  if (!raw_frame.IsDetailRepeat() && target_bitrate_ != applied_bitrate_ &&
+      (key_frame || NeedsRateKeyFrame(clock_->CurrentTimeMs()))) {
     rate_info.target_bit_rate = target_bitrate_;
     input.p_app_private = &rate_event;
     key_frame = true;
@@ -295,13 +294,6 @@ int SvtAv1Encoder::Encode(
       encoded_frame.SetFrameType((output_packet->pic_type == EB_AV1_KEY_PICTURE)
                                      ? kVideoFrameKey
                                      : kVideoFrameDelta);
-      // Low-delay SVT normally has three prediction levels. Collapse all
-      // reference pictures into T0, including the middle prediction level.
-      if (temporal_layers_) {
-        const bool disposable = output_packet->temporal_layer_index > 0 &&
-                                output_packet->pic_type == EB_AV1_NON_REF_PICTURE;
-        encoded_frame.SetLayers({ScalabilityMode::kL1T2, 0, disposable ? 1 : 0});
-      }
       encoded_frame.SetEncodedWidth(frame_width_);
       encoded_frame.SetEncodedHeight(frame_height_);
       encoded_frame.SetCapturedTimestamp(raw_frame.CapturedTimestamp());
@@ -356,9 +348,7 @@ int SvtAv1Encoder::GetResolution(int* width, int* height) const {
   return 0;
 }
 
-std::string SvtAv1Encoder::GetEncoderName() const {
-  return temporal_layers_ ? "SVT-AV1 (AV1 L1T2)" : "SVT-AV1 (AV1)";
-}
+std::string SvtAv1Encoder::GetEncoderName() const { return "SVT-AV1 (AV1)"; }
 
 int SvtAv1Encoder::ResetEncodeResolution(unsigned int width,
                                          unsigned int height) {

@@ -66,7 +66,9 @@ std::vector<std::unique_ptr<RtpPacket>> RtpPacketizerH265::Build(
   // so an isolated NAL still uses the original single-packet format.
   const uint8_t* first = nullptr;
   size_t first_size = 0;
-  std::vector<uint8_t> ap;
+  // Reuse storage across frames, including after a rejected access unit.
+  auto& ap = aggregation_buffer_;
+  ap.clear();
   auto flush = [&](bool marker) {
     if (!first) return true;
     const bool ok = AppendPacket(packets, timestamp, to_send, marker, false,
@@ -82,14 +84,17 @@ std::vector<std::unique_ptr<RtpPacket>> RtpPacketizerH265::Build(
     ap.insert(ap.end(), data, data + length);
   };
   auto small_nal = [&](const uint8_t* data, size_t length, bool marker) {
-    const size_t used = ap.empty() ? 4 + first_size : ap.size();
     // Aggregate only layer zero. The AP carries the minimum temporal ID.
     const bool layer_zero = !(data[0] & 1) && !(data[1] & 0xf8);
-    if (first && (!layer_zero || used + 2 + length > max_payload_size_) &&
-        !flush(false)) return false;
-    if (!aggregate_ || !layer_zero)
+    if (!aggregate_ || !layer_zero) {
+      if (!flush(false)) return false;
       return AppendPacket(packets, timestamp, to_send, marker, false, nullptr,
                           0, data, length);
+    }
+    // Two bytes for the AP header and two for each NAL length.
+    const size_t used = ap.empty() ? 4 + first_size : ap.size();
+    if (first && used + 2 + length > max_payload_size_ && !flush(false))
+      return false;
     if (!first) {
       first = data;
       first_size = length;
@@ -118,8 +123,7 @@ std::vector<std::unique_ptr<RtpPacket>> RtpPacketizerH265::Build(
     // or the marker packet arrives before the parameter sets.
     if (packets.empty() && !first && type != 35) {
       static constexpr uint8_t aud[] = {35 << 1, 1, 0x50};
-      if (!small_nal(aud, sizeof(aud), false))
-        return {};
+      if (!small_nal(aud, sizeof(aud), false)) return {};
     }
     // Some producers place their AUD after the parameter sets. The synthetic
     // leading AUD already delimits that access unit on the wire.

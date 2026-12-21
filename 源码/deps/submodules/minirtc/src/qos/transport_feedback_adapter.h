@@ -84,10 +84,7 @@ class TransportFeedbackAdapter {
   bool RemovePacket(const RtpPacketToSend& packet);
 
   std::optional<SentPacket> ProcessSentPacket(
-      const rtc::SentPacket& sent_packet, Timestamp send_time);
-  std::optional<SentPacket> ProcessSentPacket(const rtc::SentPacket& packet) {
-    return ProcessSentPacket(packet, Timestamp::Millis(packet.send_time_ms));
-  }
+      const rtc::SentPacket& sent_packet);
 
   using VideoAcks = std::map<uint32_t, std::vector<VideoPacketAck>>;
   std::optional<TransportPacketsFeedback> ProcessCongestionControlFeedback(

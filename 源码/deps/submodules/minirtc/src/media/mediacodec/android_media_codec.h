@@ -50,7 +50,7 @@ class AndroidMediaCodec final {
  private:
   bool Configure(int width, int height);
   bool ConfigureCandidate(const AndroidCodecInfo& info, int width, int height,
-                          bool request_cbr, bool surface_output, bool request_layers);
+                          bool request_cbr, bool surface_output);
   void DrainLoop();
   void StopCodec();
   std::shared_ptr<SystemClock> clock_;

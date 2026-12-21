@@ -177,8 +177,7 @@ class PacingController {
   // values are used as lookup index).
   const std::array<int, kNumMediaTypes>& SizeInPacketsPerRtpPacketMediaType()
       const;
-  // Packet and queue sizes use the same configured wire overhead.
-  DataSize PacketSize(const RtpPacketToSend& packet) const;
+  // Totals size of packets in the pacer queue.
   DataSize QueueSizeData() const;
   bool HasKeyframePackets(uint32_t ssrc) const {
     return packet_queue_.HasKeyframePackets(ssrc);
@@ -228,6 +227,7 @@ class PacingController {
 
   // Updates the number of bytes that can be sent for the next time interval.
   void UpdateBudgetWithElapsedTime(TimeDelta delta);
+  void UpdateBudgetWithSentData(DataSize size);
   void UpdatePaddingBudgetWithSentData(DataSize size);
   void ClearProbingSendFailure(const char* trigger);
 
@@ -238,7 +238,7 @@ class PacingController {
       const PacedPacketInfo& pacing_info, Timestamp target_send_time,
       Timestamp now);
   void OnPacketSent(RtpPacketMediaType packet_type, DataSize packet_size,
-                    Timestamp send_time, DataRate probe_rate = DataRate::Zero());
+                    Timestamp send_time);
   void MaybeUpdateMediaRateDueToLongQueue(Timestamp now);
 
   Timestamp CurrentTime() const;

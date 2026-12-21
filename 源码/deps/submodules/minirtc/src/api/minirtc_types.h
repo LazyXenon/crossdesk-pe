@@ -95,6 +95,20 @@ typedef enum MiniRtcConnectionStatus {
   MiniRtcConnectionProxyRelayUnavailable
 } MiniRtcConnectionStatus;
 
+/// Cause captured at the ICE component transition, before transport cleanup.
+typedef enum MiniRtcIceFailure {
+  MiniRtcIceFailureUnknown = 0,
+  MiniRtcIceFailureDirectConsentExpired,
+  MiniRtcIceFailureRelayConsentExpired,
+  MiniRtcIceFailureConsentRevoked,
+  MiniRtcIceFailureCandidatesExhausted,
+  MiniRtcIceFailureSocketClosed,
+  MiniRtcIceFailureDtls
+} MiniRtcIceFailure;
+
+typedef void (*MiniRtcOnIceFailure)(MiniRtcIceFailure reason,
+    const char* remote_peer_id, size_t remote_peer_id_size, void* user_data);
+
 /// Observed transport path in a network report, not a requested TURN policy.
 typedef enum MiniRtcTraversalMode {
   MiniRtcTraversalP2P = 0,
@@ -463,10 +477,11 @@ typedef struct {
  *
  * Native transport reports approximately once per second. Totals sum video,
  * audio, and data counters/rates. Per-media and total bitrates saturate at
- * UINT32_MAX bits per second. In the current implementation,
- * total_inbound_stats.loss_rate also sums the three loss fractions: it is not
- * a weighted aggregate and may exceed 1. Availability depends on the backend;
- * an initial login report contains zero counters, unavailable RTT and MiniRtcTraversalUnknown.
+ * UINT32_MAX bits per second. The native total inbound loss fraction is the
+ * number of missing packets divided by the expected packet count across all
+ * streams in the reporting interval, or zero if no packets were expected.
+ * Availability depends on the backend. An initial login report contains zero
+ * counters, unavailable RTT and MiniRtcTraversalUnknown.
  */
 typedef struct MiniRtcNetTrafficStats {
   MiniRtcInboundStats video_inbound_stats;
@@ -628,9 +643,6 @@ typedef void (*MiniRtcOnNetStatusReport)(const char* peer_id, const size_t peer_
 // Peer configuration
 // -----------------------------------------------------------------------------
 
-/// Native sender's initial estimate before transport feedback is available.
-enum { MiniRtcDefaultStartBitrateBps = 300000 };
-
 /**
  * @brief Peer configuration. Zero-initialize the structure and set the required fields.
  *
@@ -709,11 +721,11 @@ typedef struct {
   MiniRtcOnReceiveEncodedVideo on_receive_encoded_video;
 
   /// Native P2P/direct-IP congestion-control starting estimate in bps.
-  /// Zero or values outside [300000, 20000000] use MiniRtcDefaultStartBitrateBps.
+  /// Zero or values outside [300000, 20000000] use the default 2500000.
   /// INI mode reads [bandwidth] direct_start_bitrate_bps instead.
   int direct_start_bitrate_bps;
   /// Native TURN congestion-control starting estimate in bps.
-  /// Zero or values outside [300000, 20000000] use MiniRtcDefaultStartBitrateBps.
+  /// Zero or values outside [300000, 20000000] use the default 1500000.
   /// INI mode reads [bandwidth] relay_start_bitrate_bps instead.
   int relay_start_bitrate_bps;
   /// Suppress native padding probes until the first local video packet is queued.

@@ -8,8 +8,6 @@
 #define _RTP_VIDEO_RECEIVER_H_
 
 #include <atomic>
-#include <condition_variable>
-#include <thread>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -41,39 +39,11 @@
 
 namespace minirtc {
 using namespace webrtc;
-
-// One feedback clock and reverse-path budget per transport. Only actual
-// wire arrivals enter this controller, including the auxiliary SSRCs.
-class VideoFeedback {
- public:
-  VideoFeedback(std::shared_ptr<webrtc::Clock> clock,
-                std::function<int(const char*, size_t)> send);
-  ~VideoFeedback();
-  void Report(const webrtc::RtpPacketReceived& packet);
-  void SetTransportOverhead(size_t bytes) {
-    controller_.SetTransportOverhead(webrtc::DataSize::Bytes(bytes));
-  }
-
- private:
-  void Run();
-  const std::shared_ptr<webrtc::Clock> clock_;
-  const uint32_t ssrc_;
-  RtcpSender sender_;
-  ReceiveSideCongestionController controller_;
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  size_t pending_bytes_ = 0;
-  bool pending_marker_ = false;
-  bool stopped_ = false;
-  std::thread worker_;
-};
-
 class RtpVideoReceiver : public ThreadBase {
  public:
   RtpVideoReceiver(std::shared_ptr<SystemClock> clock);
   RtpVideoReceiver(std::shared_ptr<SystemClock> clock,
-                   std::shared_ptr<IOStatistics> io_statistics,
-                   std::shared_ptr<VideoFeedback> feedback = nullptr);
+                   std::shared_ptr<IOStatistics> io_statistics);
   virtual ~RtpVideoReceiver();
 
  public:
@@ -81,10 +51,8 @@ class RtpVideoReceiver : public ThreadBase {
     InsertRtpPacket(packet, clock_->CurrentTime());
   }
   void InsertRtpPacket(RtpPacket& packet, webrtc::Timestamp arrival);
-  void SetFecEnabled(bool enabled);
-  void SetTransportOverhead(size_t bytes) {
-    feedback_->SetTransportOverhead(bytes);
-  }
+  void SetFecEnabled(bool enabled, bool allow_span = false,
+                     bool allow_interleave = false, bool report_recovery = false);
 
   void SetSendDataFunc(std::function<int(const char*, size_t)> data_send_func);
 
@@ -107,7 +75,6 @@ class RtpVideoReceiver : public ThreadBase {
                       rtp::PAYLOAD_TYPE rtx_pt) {
     if (remote_ssrc_.load() != remote_ssrc) {
       rtp_timestamp_mapper_.Reset();
-      ResetPathTiming();
     }
     remote_ssrc_.store(remote_ssrc);
     rtx_pt_ = rtx_pt;
@@ -139,10 +106,7 @@ class RtpVideoReceiver : public ThreadBase {
     rtp_timestamp_mapper_.UpdateClockOffset(
         offset_us, rtt_us, system_clock_->CurrentTimeUs());
   }
-  void ResetClockOffset() {
-    rtp_timestamp_mapper_.ResetClockOffset();
-    ResetPathTiming();
-  }
+  void ResetClockOffset() { rtp_timestamp_mapper_.ResetClockOffset(); }
 
   // A viewer can need a fresh picture even while the RTP reference chain
   // is intact. Preserve useful deltas and leave retries to the active viewer.
@@ -161,11 +125,12 @@ class RtpVideoReceiver : public ThreadBase {
                                  bool is_end);
   bool PopCompleteFrame(uint16_t start_seq, uint16_t end_seq,
                         uint32_t packet_count, uint32_t timestamp);
-  bool RestoreMediaPacketFromRtx(RtpPacket& rtx_packet, RtpPacket& media_packet,
-                                 bool& fec_source);
+  bool RestoreMediaPacketFromRtx(RtpPacket& rtx_packet,
+                                 RtpPacket& media_packet, bool& fec_source);
   template <typename Packet>
   bool StoreFrameFragment(std::map<uint16_t, Packet>& fragments,
-                          const Packet& packet, bool is_keyframe, bool is_end);
+                          const Packet& packet, bool is_keyframe,
+                          bool is_start, bool is_end);
   bool GetFrameSequenceRange(uint32_t timestamp, const char* codec_name,
                              uint16_t* start_sequence_number,
                              uint16_t* end_sequence_number,
@@ -188,8 +153,7 @@ class RtpVideoReceiver : public ThreadBase {
     int64_t soft_fir_confirmation_delay_ms;
     int64_t hard_deadline_ms;
   };
-  FrameRecoveryTiming GetFrameRecoveryTiming();
-  void ResetPathTiming();
+  FrameRecoveryTiming GetFrameRecoveryTiming() const;
   void MaybeLogRecoveryStats(bool force = false);
   void MaybeRetryKeyFrameRequest();
   bool IsReceivingKeyFrame();
@@ -208,8 +172,14 @@ class RtpVideoReceiver : public ThreadBase {
 
  private:
   void ProcessPendingNacks();
-  void ScheduleNextNackLocked();
+  void ScheduleNextNackLocked(std::optional<NackRequester::RetryDeadline> limit);
+  std::optional<NackRequester::RetryDeadline> UpdateNackTimingLocked();
   int SendRtcpRR(ReceiverReport& rtcp_rr);
+
+  void SendCombinedRtcpPacket(
+      std::vector<std::unique_ptr<RtcpPacket>> rtcp_packets);
+
+  void SendRemb(int64_t bitrate_bps, std::vector<uint32_t> ssrcs);
 
  private:
   bool Process() override;
@@ -243,27 +213,22 @@ class RtpVideoReceiver : public ThreadBase {
     int64_t arrival_time = 0;
     bool is_keyframe = false;
     std::optional<uint16_t> last_sequence_number;
-    bool tail_received = false;
     bool recovery_escalated = false;
     bool soft_fir_requested = false;
+    uint32_t fragment_count = 0;
     int64_t last_progress_time = 0;
     uint64_t request_generation = 0;
     std::optional<int64_t> admission_blocked_since_ms;
-
-    bool NeedsTail() const {
-      return !is_complete && !tail_received && last_sequence_number.has_value();
-    }
+    std::optional<uint16_t> first_sequence_number;
+    bool tail_received = false;
   };
-  struct RecoverySchedule {
-    int64_t warning_ms;
-    int64_t fir_delay_ms;
-    std::optional<uint16_t> tail_nack;
+  struct FrameRecoveryState {
+    bool has_blocking_nacks;
+    int64_t recovery_start_ms;
+    int64_t deadline_ms;
   };
-  RecoverySchedule GetRecoveryScheduleLocked(
-      const PendingFrame& frame, const FrameRecoveryTiming& timing,
-      webrtc::Timestamp now, int64_t recovery_age_ms, bool has_blocking_nacks,
-      bool waiting_for_sync) const;
-
+  FrameRecoveryState FrameRecoveryStateLocked(
+      const PendingFrame& frame, const FrameRecoveryTiming& timing) const;
   struct RtpTimestampLess {
     bool operator()(uint32_t lhs, uint32_t rhs) const {
       return lhs != rhs && webrtc::AheadOf(rhs, lhs);
@@ -284,6 +249,14 @@ class RtpVideoReceiver : public ThreadBase {
  private:
   std::mutex fec_mtx_;
   std::unique_ptr<RtpFecReceiver> fec_receiver_;
+  struct FecInterval {
+    uint64_t repairs = 0;
+    // Recovered before the original arrived. Reconcile at the RR boundary
+    // using the same extended sequence numbers as the wire loss counters.
+    std::map<uint32_t, int64_t> recovery_delay_ms;
+    bool overflow = false;
+  };
+  std::optional<FecInterval> fec_interval_;  // Guarded by receiver_stats_mtx_.
   std::unordered_map<uint64_t, uint16_t> fua_end_sequence_numbers_;
   std::unordered_map<uint64_t, uint16_t> fua_start_sequence_numbers_;
   H264FrameAssembler h264_frame_assembler_;
@@ -333,7 +306,8 @@ class RtpVideoReceiver : public ThreadBase {
   RemoteCaptureTimeEstimator rtp_timestamp_mapper_;
   std::shared_ptr<SystemClock> system_clock_;
   std::shared_ptr<webrtc::Clock> clock_;
-  std::shared_ptr<VideoFeedback> feedback_;
+  ReceiveSideCongestionController receive_side_congestion_controller_;
+  RtcpFeedbackSenderInterface* active_remb_module_ = nullptr;
 
   std::unique_ptr<RtcpSender> rtcp_sender_;
   std::unique_ptr<NackRequester> nack_;

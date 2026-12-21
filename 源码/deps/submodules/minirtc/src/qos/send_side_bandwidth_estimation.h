@@ -81,9 +81,6 @@ class SendSideBandwidthEstimation {
   void OnRouteChange(double loss_recovery_max_increase = 1.3);
 
   DataRate target_rate() const;
-  bool CanRecheckLossLimit() const {
-    return loss_based_bwe_->CanRecheckLossLimit();
-  }
   LossBasedState loss_based_state() const;
   // Return whether the current rtt is higher than the rtt limited configured in
   // RttBasedBackoff.
@@ -120,9 +117,9 @@ class SendSideBandwidthEstimation {
   void SetAcknowledgedRate(std::optional<DataRate> acknowledged_rate,
                            Timestamp at_time);
   void UpdateLossBasedEstimator(const TransportPacketsFeedback& report,
-                                bool clean_alr,
-                                std::optional<DataRate> validated_probe,
-                                bool in_alr, bool uncongested = false);
+                                BandwidthUsage delay_detector_state,
+                                std::optional<DataRate> probe_bitrate,
+                                bool in_alr);
 
  private:
   friend class GoogCcStatePrinter;

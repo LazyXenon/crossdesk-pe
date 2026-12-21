@@ -145,7 +145,10 @@ void PacingController::RemovePacketsForSsrc(uint32_t ssrc) {
     packet_sender_->OnPacketDiscarded(*packet);
 }
 
-bool PacingController::IsProbing() const { return prober_.is_probing(); }
+bool PacingController::IsProbing() const {
+  // Do not apply the early probe wake-up margin during send backoff.
+  return prober_.is_probing() && CurrentTime() >= send_retry_at_;
+}
 
 Timestamp PacingController::CurrentTime() const {
   Timestamp time = clock_->CurrentTime();
@@ -224,7 +227,7 @@ void PacingController::EnqueuePacket(std::unique_ptr<RtpPacketToSend> packet) {
     packet_sender_->OnKeyframeEnqueued(packet->Ssrc(), packet->capture_time());
   }
 
-  prober_.OnIncomingPacket(PacketSize(*packet));
+  prober_.OnIncomingPacket(DataSize::Bytes(packet->payload_size()));
   if (prober_.is_probing()) {
     ClearProbingSendFailure("media_packet_available");
   }
@@ -299,17 +302,9 @@ PacingController::SizeInPacketsPerRtpPacketMediaType() const {
   return packet_queue_.SizeInPacketsPerRtpPacketMediaType();
 }
 
-DataSize PacingController::PacketSize(const RtpPacketToSend& packet) const {
-  DataSize size = DataSize::Bytes(packet.payload_size() + packet.padding_size());
-  if (include_overhead_)
-    size += DataSize::Bytes(packet.headers_size()) + transport_overhead_per_packet_;
-  return size;
-}
-
 DataSize PacingController::QueueSizeData() const {
   DataSize size = packet_queue_.SizeInPayloadBytes();
   if (include_overhead_) {
-    size += packet_queue_.SizeInHeaderBytes();
     size += static_cast<int64_t>(packet_queue_.SizeInPackets()) *
             transport_overhead_per_packet_;
   }
@@ -362,13 +357,12 @@ Timestamp PacingController::NextSendTime() const {
       [cluster_expiration](Timestamp send_time) {
         return std::min(send_time, cluster_expiration);
       };
+  if (now < send_retry_at_) return send_retry_at_;
   Timestamp next_send_time = Timestamp::PlusInfinity();
 
   if (paused_) {
     return apply_cluster_expiration(last_send_time_ + kPausedProcessInterval);
   }
-
-  if (now < send_retry_at_) return send_retry_at_;
 
   // If probing is active, that always takes priority.
   if (prober_.is_probing() && !probing_send_failure_) {
@@ -440,6 +434,7 @@ void PacingController::ProcessPackets() {
   if (prober_.RemoveExpiredClusters(now)) {
     probing_send_failure_ = false;
   }
+  if (now < send_retry_at_) return;
   Timestamp target_send_time = now;
   if (ShouldSendKeepalive(now)) {
     DataSize keepalive_data_sent = DataSize::Zero();
@@ -450,7 +445,8 @@ void PacingController::ProcessPackets() {
           packet_sender_->GeneratePadding(DataSize::Bytes(1));
       for (auto& packet : keepalive_packets) {
         packet->set_is_keepalive(true);
-        const auto size = PacketSize(*packet);
+        const auto size =
+            DataSize::Bytes(packet->payload_size() + packet->padding_size());
         if (packet_sender_->SendPacket(std::move(packet), PacedPacketInfo()) !=
             PacketSender::SendResult::kSent)
           break;
@@ -460,7 +456,7 @@ void PacingController::ProcessPackets() {
         }
       }
     }
-    // Advance the keepalive timer even when padding was unavailable.
+    // Even an unavailable keepalive must advance the timer.
     if (keepalive_data_sent.IsZero())
       last_send_time_ = now;
     else
@@ -547,9 +543,16 @@ void PacingController::ProcessPackets() {
       break;
     } else {
       const RtpPacketMediaType packet_type = *rtp_packet->packet_type();
-      const DataSize packet_size = PacketSize(*rtp_packet);
+      DataSize packet_size = DataSize::Bytes(rtp_packet->payload_size() +
+                                             rtp_packet->padding_size());
 
-      const auto result = packet_sender_->SendPacket(std::move(rtp_packet), pacing_info);
+      if (include_overhead_) {
+        packet_size += DataSize::Bytes(rtp_packet->headers_size()) +
+                       transport_overhead_per_packet_;
+      }
+
+      const auto result =
+          packet_sender_->SendPacket(std::move(rtp_packet), pacing_info);
       if (result != PacketSender::SendResult::kSent) {
         // A rejected repair uses no airtime and contributes no probe bytes.
         // Stop on socket errors or rejected synthetic padding, otherwise a
@@ -570,7 +573,7 @@ void PacingController::ProcessPackets() {
       ++packets_sent;
 
       // Send done, update send time.
-      OnPacketSent(packet_type, packet_size, now, pacing_info.send_bitrate);
+      OnPacketSent(packet_type, packet_size, now);
 
       if (is_probing) {
         pacing_info.probe_cluster_bytes_sent += packet_size.bytes();
@@ -726,25 +729,14 @@ std::unique_ptr<RtpPacketToSend> PacingController::GetPendingPacket(
 }
 
 void PacingController::OnPacketSent(RtpPacketMediaType packet_type,
-                                    DataSize packet_size, Timestamp send_time,
-                                    DataRate probe_rate) {
+                                    DataSize packet_size, Timestamp send_time) {
   if (!first_sent_packet_time_ && packet_type != RtpPacketMediaType::kPadding) {
     first_sent_packet_time_ = send_time;
   }
 
   bool audio_packet = packet_type == RtpPacketMediaType::kAudio;
   if ((!audio_packet || account_for_audio_) && packet_size > DataSize::Zero()) {
-    DataSize media_charge = packet_size;
-    if (!drain_large_queues_ && packet_type == RtpPacketMediaType::kPadding &&
-        probe_rate > adjusted_media_rate_) {
-      // A desktop probe can run much faster than the ALR pacing limit.
-      // Charge its padding for the time it occupied at the probe rate.
-      // Real media in the cluster and ordinary padding still pay full cost.
-      media_charge = adjusted_media_rate_ * (packet_size / probe_rate);
-    }
-    media_debt_ = std::min(media_debt_ + media_charge,
-                           adjusted_media_rate_ * kMaxDebtInTime);
-    UpdatePaddingBudgetWithSentData(packet_size);
+    UpdateBudgetWithSentData(packet_size);
   }
 
   last_send_time_ = send_time;
@@ -753,6 +745,12 @@ void PacingController::OnPacketSent(RtpPacketMediaType packet_type,
 void PacingController::UpdateBudgetWithElapsedTime(TimeDelta delta) {
   media_debt_ -= std::min(media_debt_, adjusted_media_rate_ * delta);
   padding_debt_ -= std::min(padding_debt_, padding_rate_ * delta);
+}
+
+void PacingController::UpdateBudgetWithSentData(DataSize size) {
+  media_debt_ += size;
+  media_debt_ = std::min(media_debt_, adjusted_media_rate_ * kMaxDebtInTime);
+  UpdatePaddingBudgetWithSentData(size);
 }
 
 void PacingController::UpdatePaddingBudgetWithSentData(DataSize size) {

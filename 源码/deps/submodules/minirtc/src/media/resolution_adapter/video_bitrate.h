@@ -7,19 +7,26 @@
 #ifndef _VIDEO_BITRATE_H_
 #define _VIDEO_BITRATE_H_
 
+#include <array>
 #include <cstdint>
 
 #include "minirtc_types.h"
 
 namespace minirtc::video_bitrate {
 
-inline constexpr int kMinPixels = 320 * 180;
+struct Tier {
+  int width;
+  int height;
+  int recommended_kbps_60;
+  int maximum_kbps_60;
+};
+
+extern const std::array<Tier, 8> kTiers;
 
 int MaxPixels(MiniRtcVideoQuality quality);
 int EffectivePixels(MiniRtcVideoQuality quality, int width, int height);
 
-double ScreenRateAt60(int pixels);
-int ScreenPixelsAt60(double bitrate_bps);
+double ScreenScale(int fps);
 MiniRtcVideoBitrateEstimate ScreenRates(int pixels, int fps);
 
 int RealtimeRate(int pixels);

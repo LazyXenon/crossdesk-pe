@@ -168,8 +168,6 @@ int PeerConnection::Init(PeerConnectionParams params, std::function<int(const st
     starting_bitrates.relay_bps = StartingBitrates::Parse(
         reader.Get("bandwidth", "relay_start_bitrate_bps", ""),
         defaults.relay_bps);
-    connection_info_.experimental_svc = reader.GetBoolean(
-        "video encoding", "experimental_svc", connection_info_.experimental_svc);
     connection_info_.desktop_realtime_rate_control = !reader.GetBoolean(
         "video encoding", "disable_desktop_realtime_rate_control", false);
     cfg_signal_server_ip_ = reader.Get("signal server", "ip", "-1");
@@ -479,6 +477,10 @@ PeerConnection::CreateManagedPeerConnection(const std::string& remote_user_id,
         connection->observe_session(relay ? MiniRtcSessionRelay : MiniRtcSessionDirect);
     };
   }
+  callbacks.on_ice_failure = [this, remote_user_id, weak_connection](MiniRtcIceFailure failure) {
+    if (auto connection = weak_connection->lock())
+      RetirePeerConnection(remote_user_id, connection, MiniRtcConnectionFailed, true, failure);
+  };
   callbacks.on_connection_status = [this, remote_user_id, weak_connection](
                                        MiniRtcConnectionStatus status,
                                        const char*, size_t, void*) {
@@ -524,11 +526,13 @@ void PeerConnection::DrainConnectionStatuses(std::unique_lock<std::shared_mutex>
   if (dispatching_statuses_) return;
   dispatching_statuses_ = true;
   while (!pending_statuses_.empty()) {
-    auto [status, id] = std::move(pending_statuses_.front());
+    auto [status, id, failure] = std::move(pending_statuses_.front());
     pending_statuses_.pop_front();
     lock.unlock();
     try {
-      if (on_connection_status_)
+      if (on_ice_failure_ && failure != MiniRtcIceFailureUnknown)
+        on_ice_failure_(failure, id.data(), id.size(), user_data_);
+      else if (on_connection_status_)
         on_connection_status_(status, id.data(), id.size(), user_data_);
     } catch (...) {
       LOG_ERROR("Connection status callback failed");
@@ -550,7 +554,7 @@ void PeerConnection::QueueTransportCleanup(
 void PeerConnection::RetirePeerConnection(
     const std::string& remote_user_id,
     const std::shared_ptr<ConnectionInterface>& connection,
-    MiniRtcConnectionStatus status, bool notify) {
+    MiniRtcConnectionStatus status, bool notify, MiniRtcIceFailure failure) {
   std::unique_lock lock(peer_connection_map_mutex_);
   const auto it = peer_connection_map_.find(remote_user_id);
   if (it == peer_connection_map_.end() || it->second != connection) return;
@@ -559,7 +563,7 @@ void PeerConnection::RetirePeerConnection(
   if (connection->observe_session) connection->observe_session(MiniRtcSessionClosed);
   LOG_INFO("Retire peer connection after status [{}]", ConnectionStatusToString(status));
   if (notify && (!direct_ || !direct_terminal_reported_.exchange(true))) {
-    pending_statuses_.emplace_back(status, remote_user_id);
+    pending_statuses_.emplace_back(status, remote_user_id, failure);
     DrainConnectionStatuses(lock);
   }
 }
@@ -659,22 +663,6 @@ int PeerConnection::UpdateVideoBitrateLimit(const std::string& remote_id,
   auto it = peer_connection_map_.find(remote_id);
   if (it == peer_connection_map_.end() || !it->second) return -1;
   return it->second->UpdateVideoBitrateLimit(max_bitrate_bps);
-}
-
-int PeerConnection::VideoSourceFrameRateLimit(const std::string& remote_id) {
-  std::shared_lock lock(peer_connection_map_mutex_);
-  auto it = peer_connection_map_.find(remote_id);
-  if (it == peer_connection_map_.end() || !it->second) return 0;
-  return it->second->VideoSourceFrameRateLimit();
-}
-
-int PeerConnection::SetVideoLayerLimit(const std::string& remote_id,
-                                       const char* stream_id, int max_spatial_id,
-                                       int max_temporal_id) {
-  std::shared_lock lock(peer_connection_map_mutex_);
-  auto it = peer_connection_map_.find(remote_id);
-  if (it == peer_connection_map_.end() || !it->second) return -1;
-  return it->second->SetVideoLayerLimit(stream_id, max_spatial_id, max_temporal_id);
 }
 
 int PeerConnection::SetVideoSendPaused(const std::string& remote_id, bool paused) {

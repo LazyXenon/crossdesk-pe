@@ -61,8 +61,7 @@ class CongestionControlFeedbackGenerator
 
   void SendFeedback(Timestamp now);
 
-  void PayDownDebt(Timestamp now);
-  Timestamp FeedbackDeadline(Timestamp now) const;
+  void CalculateNextPossibleSendTime(DataSize feedback_size, Timestamp now);
 
   std::shared_ptr<Clock> clock_;
   const RtcpSender rtcp_sender_;
@@ -74,7 +73,6 @@ class CongestionControlFeedbackGenerator
   DataRate max_feedback_rate_ = DataRate::KilobitsPerSec(1000);
   DataSize packet_overhead_ = DataSize::Zero();
   DataSize send_rate_debt_ = DataSize::Zero();
-  Timestamp last_debt_update_ = Timestamp::Zero();
 
   std::map</*ssrc=*/uint32_t, CongestionControlFeedbackTracker>
       feedback_trackers_;

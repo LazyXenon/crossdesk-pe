@@ -12,11 +12,9 @@
 
 #include "minirtc_types.h"
 #include "raw_frame.h"
-#include "video_adaptation_policy.h"
+#include "resolution_bitrate_limits.h"
 
 namespace minirtc {
-
-enum class VideoCodecType : uint8_t;
 
 class ResolutionAdapter {
  public:
@@ -26,16 +24,11 @@ class ResolutionAdapter {
                     MiniRtcVideoDegradationPreference video_degradation_preference =
                         MiniRtcVideoDegradationPreferenceMaintainResolution,
                     bool hevc = false);
-  ResolutionAdapter(MiniRtcVideoQuality quality, int fps, MiniRtcVideoContentType content,
-                    MiniRtcVideoDegradationPreference preference, VideoCodecType codec);
   ~ResolutionAdapter();
-
-  VideoAdaptationPolicy::DesktopProfile Profile() const;
 
  public:
   int GetResolution(int target_bitrate, int current_width, int current_height,
-                    int* target_width, int* target_height,
-                    double observed_motion_cost = 0) const;
+                    int* target_width, int* target_height);
 
   // Prefer 720p for the first desktop frame, respecting source and quality
   // limits. Other aspect ratios use the same pixel budget without upscaling.
@@ -55,18 +48,15 @@ class ResolutionAdapter {
   std::pair<int, int> GetNextHigherResolution(int current_w, int current_h,
                                               int source_w, int source_h);
 
+ public:
+  std::vector<ResolutionBitrateLimits> GetBitrateLimits() const;
   int GetMaxPixelsForQuality() const;
   int FrameRateForBudget(int media_bps, int width, int height, int previous_fps,
                          int affordable_delta_fps = 0) const;
-  double UpdateMotionCost(int width, int height, double delta_bits,
-                          double previous, bool allow_discount) const;
-  int MinimumMediaBitrate() const;
   int MaxMediaBitrate(int width, int height) const;
-  bool IsBalancedDesktop() const;
-  bool IsHighDetailBalancedDesktop() const;
   bool IsHighDetailBalancedHevc() const;
-  int MaxUpgradePixels(int confirmed_bps, double motion_cost,
-                       size_t refresh_budget) const;
+
+  int SetTargetBitrate(int bitrate);
 
   // Call under the transport's adaptation lock. Scaling scratch buffers and
   // the adapter lifetime remain untouched while the encoder queue uses them.
@@ -78,11 +68,11 @@ class ResolutionAdapter {
   }
 
  private:
-  int BalancedCadenceFloor() const;
-  double ScreenMotionScale(int fps) const;
+  std::vector<ResolutionBitrateLimits> GetBitrateLimits(int fps) const;
+  int ScreenMotionBudget(double recommended_kbps_60, int pixels, int fps) const;
   std::vector<uint8_t> tmp_buffer_;
   std::vector<uint8_t> scale_scratch_buffer_;
-  const VideoCodecType codec_;
+  const bool hevc_;
   MiniRtcVideoQuality video_quality_;
   int video_frame_rate_;
   MiniRtcVideoContentType video_content_type_;

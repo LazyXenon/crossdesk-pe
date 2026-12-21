@@ -42,9 +42,10 @@ extern "C" {
  * @brief Configure process-wide logging, including before the first MiniRtcCreatePeer.
  *
  * A callback receives diagnostics on the asynchronous logging worker and owns
- * filtering/storage. It replaces the default console/rotating-file outputs.
- * A null callback selects default outputs; MiniRtcLogOff disables logging.
- * Default file output uses the log directory selected at peer creation.
+ * filtering/storage. It replaces the default outputs. A null callback restores
+ * the defaults. MiniRtcLogOff disables logging.
+ * By default, logs go to a rotating file in the directory selected at peer
+ * creation and to the attached debugger on Windows or the console elsewhere.
  *
  * Calls are serialized. Replacement waits for the previous callback to finish,
  * so its user_data may be released after this function returns successfully.
@@ -307,32 +308,6 @@ MINIRTC_API int MiniRtcUpdateVideoSettings(MiniRtcPeerPtr* peer_ptr, const char*
  */
 MINIRTC_API int MiniRtcUpdateVideoBitrateLimit(
     MiniRtcPeerPtr* peer_ptr, const char* remote_id, size_t remote_id_size, int max_bitrate_bps);
-
-/** Advisory capture limit in FPS for this peer's active desktop streams.
- * Zero means keep the requested rate (including unknown peers and WebRTC).
- * For a shared source, take the highest effective request across all viewers.
- */
-MINIRTC_API int MiniRtcGetVideoSourceFrameRateLimit(
-    MiniRtcPeerPtr* peer_ptr, const char* remote_id, size_t remote_id_size);
-
-/** Opt in to experimental scalable video coding for future native connections.
- * Off by default. Call before initialization or between negotiations. Temporal
- * layering is local to the sender. AV1 spatial layering requires both peers.
- * Active sessions retain their settings. Returns -1 for an invalid peer.
- */
-MINIRTC_API int MiniRtcSetExperimentalSvc(MiniRtcPeerPtr* peer, bool enabled);
-
-/** Limit the outgoing spatial and temporal layers of one native video stream.
- * Each maximum ID is 0 (base only) or 1 (allow both, the default). The
- * encoder and network can select fewer layers. Single-layer encoders keep
- * sending their base layer. Limits apply to subsequent frames, without
- * changing the codec or forcing a keyframe. The stream ID is NUL-terminated.
- * Returns 0 when recorded, -1 for invalid IDs, unknown streams or peers,
- * or transports without layer control.
- */
-MINIRTC_API int MiniRtcSetVideoLayerLimit(
-    MiniRtcPeerPtr* peer_ptr, const char* remote_id, size_t remote_id_size,
-    const char* stream_id, int max_spatial_id, int max_temporal_id);
 
 /** Bound outgoing video for one peer to a physical-pixel viewport. Preserves
  * aspect ratio and never upscales; quality/network adaptation may send less.

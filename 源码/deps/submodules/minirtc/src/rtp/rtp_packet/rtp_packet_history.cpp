@@ -148,7 +148,8 @@ RtpPacketHistory::GetPacketAndMarkAsPending(
 void RtpPacketHistory::CullAcknowledgedPacket(const webrtc::VideoPacketAck& ack) {
   auto* packet = GetStoredPacket(ack.rtp_sequence);
   // The 16-bit RTP sequence can be reused before an ACK task runs.
-  if (!packet || packet->packet_->transport_sequence_number() != ack.transport_sequence)
+  if (!packet ||
+      packet->packet_->transport_sequence_number() != ack.transport_sequence)
     return;
   if (packet->pending_transmission_)
     packet->pending_transmission_->store(true, std::memory_order_relaxed);

@@ -76,7 +76,7 @@ class RtpPacketHistory {
     // The actual packet.
     std::unique_ptr<webrtc::RtpPacketToSend> packet_;
 
-    // True if the packet is currently in the pacer queue pending transmission.
+    // Present while an RTX is pending. An ACK cancels its queued copy.
     std::shared_ptr<std::atomic<bool>> pending_transmission_;
 
    private:

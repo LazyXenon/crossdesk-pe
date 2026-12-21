@@ -55,6 +55,9 @@ typedef enum { UNKNOWN = 0, NALU = 1, IDR = 5, FU_A = 28, FU_B = 29 } NAL_UNIT_T
 // as a recovery hint. The N bit still only marks the first packet.
 constexpr uint8_t kAv1KeyFrameContinuation = 0x01;
 
+// Native video frames must fit the receiver's sequence-number window.
+constexpr uint32_t kMaxVideoPacketsPerFrame = 4096;
+
 const int kVideoPayloadTypeFrequency = 90000;
 const int kAudioPayloadTypeFrequency = 48000;
 

@@ -17,7 +17,6 @@
 #include "rtc/mediahandler.hpp"
 #include "rtc/rtcpsrreporter.hpp"
 #include "web_qos_controller.h"
-#include "web_video_feedback.h"
 
 namespace minirtc {
 
@@ -30,11 +29,10 @@ class WebMediaHandler final : public ::rtc::MediaHandler {
   ~WebMediaHandler() override;
   void Stop();
   void RegisterStream(
-      uint32_t ssrc, std::shared_ptr<::rtc::RtcpSrReporter> reporter = nullptr,
-      WebVideoFeedback feedback = {});
-  bool CanEncode(uint32_t ssrc);
+      uint32_t ssrc, std::shared_ptr<::rtc::RtcpSrReporter> reporter = nullptr);
+  bool CanEncode(uint32_t ssrc, bool force_keyframe = false);
+  void RequestRefresh(uint32_t ssrc);
   void SetFrameDeadline(int deadline_ms);
-  static size_t KeyframeBudgetBytes(int bitrate_bps);
   bool AdmitAudio(size_t payload_size);
   bool TakeKeyFrameRequest(uint32_t ssrc);
   WebQosController::Budget Budget(uint32_t ssrc = 0);
@@ -52,6 +50,8 @@ class WebMediaHandler final : public ::rtc::MediaHandler {
   struct StreamState {
     bool waiting_for_keyframe = true;
     bool request_keyframe = true;
+    size_t queued_keyframe_packets = 0;
+    size_t retry_keyframe_bytes = 0;
     int64_t last_keyframe_request_ms = -1;
     int64_t last_freeze_request_ms = -1;
     int64_t active_ms = -1;
@@ -66,12 +66,18 @@ class WebMediaHandler final : public ::rtc::MediaHandler {
     int64_t last_recovery_ms = -1;
     std::map<uint32_t, int64_t> sender_reports;
     std::shared_ptr<::rtc::RtcpSrReporter> reporter;
-    WebVideoFeedback feedback;
-    std::shared_ptr<::rtc::RtcpSrReporter> rtx_reporter;
-    uint32_t rtx_sequence_ssrc = 0;
-    uint16_t next_rtx_sequence = 0;
     bool sequence_started = false;
     uint16_t next_sequence = 0;
+
+    void RequestRefresh() {
+      if (!queued_keyframe_packets) request_keyframe = true;
+    }
+    bool CanRequestKeyframe(int64_t now_ms) const {
+      return !queued_keyframe_packets &&
+             (request_keyframe || waiting_for_keyframe) &&
+             (last_keyframe_request_ms < 0 ||
+              now_ms - last_keyframe_request_ms >= 500);
+    }
   };
   struct Packet {
     ::rtc::message_ptr message;
@@ -83,7 +89,6 @@ class WebMediaHandler final : public ::rtc::MediaHandler {
   };
   struct CachedPacket {
     Packet packet;
-    int64_t sent_ms;
     int64_t last_repair_ms = -1;
     int repairs = 0;
   };
@@ -104,16 +109,16 @@ class WebMediaHandler final : public ::rtc::MediaHandler {
   WebQosController qos_;
   WebQosController::Budget budget_;
   std::unordered_map<uint32_t, StreamState> streams_;
-  std::deque<Packet> packets_;
+  // Repairs first, then complete keyframes in arrival order, then deltas.
+  // Both queues share the same byte limit and pacing tokens.
+  std::deque<Packet> priority_packets_;
+  std::deque<Packet> deltas_;
   size_t queued_bytes_ = 0;
   std::map<uint64_t, CachedPacket> cache_;
   size_t cache_bytes_ = 0;
   double tokens_ = 0;
   double repair_tokens_ = 0;
   double audio_tokens_ = 0;
-  // Count requested originals separately from actual repair transmissions.
-  uint64_t nack_count_ = 0, rtx_count_ = 0, rtx_bytes_ = 0;
-  uint64_t media_count_ = 0, legacy_repairs_ = 0;
   std::thread worker_;
 };
 

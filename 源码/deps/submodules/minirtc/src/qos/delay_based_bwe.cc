@@ -32,6 +32,9 @@ namespace webrtc {
 namespace {
 constexpr TimeDelta kStreamTimeOut = TimeDelta::Seconds(2);
 constexpr TimeDelta kSendTimeGroupLength = TimeDelta::Millis(5);
+// At most one maximum feedback interval to distinguish a delay step from
+// sustained queue growth when the sender isn't filling a healthy LAN path.
+constexpr TimeDelta kAlrBackoffConfirmation = TimeDelta::Millis(250);
 
 // This ssrc is used to fulfill the current API but will be removed
 // after the API has been changed.
@@ -65,7 +68,7 @@ DelayBasedBwe::~DelayBasedBwe() {}
 DelayBasedBwe::Result DelayBasedBwe::IncomingPacketFeedbackVector(
     const TransportPacketsFeedback& msg, std::optional<DataRate> acked_bitrate,
     std::optional<DataRate> probe_bitrate, bool in_alr,
-    TimeDelta backoff_confirmation) {
+    bool confirm_alr_backoff) {
   auto packet_feedback_vector = msg.SortedByReceiveTime();
   // TODO(holmer): An empty feedback vector here likely means that
   // all acks were too late and that the send time history had
@@ -98,7 +101,7 @@ DelayBasedBwe::Result DelayBasedBwe::IncomingPacketFeedbackVector(
   }
   rate_control_.SetInApplicationLimitedRegion(in_alr);
   return MaybeUpdateEstimate(acked_bitrate, probe_bitrate,
-                             recovered_from_overuse, backoff_confirmation,
+                             recovered_from_overuse, confirm_alr_backoff,
                              msg.feedback_time);
 }
 
@@ -168,7 +171,7 @@ DataRate DelayBasedBwe::TriggerOveruse(Timestamp at_time,
 DelayBasedBwe::Result DelayBasedBwe::MaybeUpdateEstimate(
     std::optional<DataRate> acked_bitrate,
     std::optional<DataRate> probe_bitrate, bool recovered_from_overuse,
-    TimeDelta backoff_confirmation, Timestamp at_time) {
+    bool confirm_alr_backoff, Timestamp at_time) {
   Result result;
 
   // Currently overusing the bandwidth.
@@ -177,8 +180,8 @@ DelayBasedBwe::Result DelayBasedBwe::MaybeUpdateEstimate(
       overuse_started_ = at_time;
     // Keep reporting overuse to pacing, probing and loss control. Delay only
     // the AIMD cut, without feeding a fabricated throughput into its history.
-    const bool defer = at_time >= overuse_started_ &&
-                       at_time - overuse_started_ < backoff_confirmation;
+    const bool defer = confirm_alr_backoff && at_time >= overuse_started_ &&
+                       at_time - overuse_started_ < kAlrBackoffConfirmation;
     if (acked_bitrate && !defer &&
         rate_control_.TimeToReduceFurther(at_time, *acked_bitrate)) {
       result.updated =
@@ -195,11 +198,10 @@ DelayBasedBwe::Result DelayBasedBwe::MaybeUpdateEstimate(
       result.target_bitrate = rate_control_.LatestEstimate();
     }
   } else {
-    if (probe_bitrate && probe_bitrate->IsFinite() &&
-        *probe_bitrate > DataRate::Zero()) {
+    if (probe_bitrate) {
       result.probe = true;
       result.updated = true;
-      rate_control_.SetProbeEstimate(*probe_bitrate, at_time);
+      rate_control_.SetEstimate(*probe_bitrate, at_time);
       result.target_bitrate = rate_control_.LatestEstimate();
     } else {
       result.updated =

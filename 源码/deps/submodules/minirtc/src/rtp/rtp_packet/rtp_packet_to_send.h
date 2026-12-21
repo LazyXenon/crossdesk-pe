@@ -141,6 +141,10 @@ class RtpPacketToSend : public minirtc::RtpPacket {
   }
   bool is_first_packet_of_frame() const { return is_first_packet_of_frame_; }
 
+  // Local packetizer metadata. Zero means the frame size is unknown.
+  void set_frame_packet_count(uint16_t count) { frame_packet_count_ = count; }
+  uint16_t frame_packet_count() const { return frame_packet_count_; }
+
   // Indicates if packet contains payload for a video key-frame.
   void set_is_key_frame(bool is_key_frame) { is_key_frame_ = is_key_frame; }
   bool is_key_frame() const { return is_key_frame_; }
@@ -210,6 +214,7 @@ class RtpPacketToSend : public minirtc::RtpPacket {
   bool fec_protect_packet_ = false;
   bool is_red_ = false;
   bool send_as_ect1_ = false;
+  uint16_t frame_packet_count_ = 0;
   std::optional<TimeDelta> time_in_send_queue_;
   std::optional<webrtc::Timestamp> repair_deadline_;
 
